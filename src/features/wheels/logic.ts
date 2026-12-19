@@ -1,6 +1,6 @@
 import { genId } from '../../core/storage';
 import { VehicleRecord, WheelBuild, WheelSetup, VehiclePhoto } from '../../core/types';
-import { geometryOf, parseTireSize } from '../../core/fitment';
+import { geometryOf, parseTireSize, TireSize } from '../../core/fitment';
 
 /**
  * Wheels-tab state transitions.
@@ -68,27 +68,32 @@ export function setFittedSize(rec: VehicleRecord, size: string): VehicleRecord {
   const cal = w.photo.calibration;
   const oldParsed = parseTireSize(w.photo.fittedTireSize);
   const newParsed = parseTireSize(trimmed);
-  // Mid-edit or unreadable text keeps the current scale; the circle's pixel
-  // radius only re-reads once both sizes are known quantities.
-  const nextCal =
-    oldParsed && newParsed
-      ? {
-          ...cal,
-          pixelsPerInch:
-            (cal.pixelsPerInch * geometryOf(oldParsed).overallDiameterIn) /
-            geometryOf(newParsed).overallDiameterIn,
-        }
-      : cal;
+  if (!newParsed || !isUsableSize(trimmed)) return rec;
+  const ratio = oldParsed ? geometryOf(oldParsed).overallDiameterIn / geometryOf(newParsed).overallDiameterIn : 1;
+  const nextCal = {
+    ...cal,
+    pixelsPerInch: cal.pixelsPerInch * ratio,
+    ...(cal.secondWheel && {
+      secondWheel: { ...cal.secondWheel, pixelsPerInch: cal.secondWheel.pixelsPerInch * ratio },
+    }),
+  };
   return {
     ...rec,
     wheels: { ...w, photo: { ...w.photo, fittedTireSize: trimmed, calibration: nextCal } },
   };
 }
 
+/** Reject partial numbers such as R1 while typing, or a rim larger than its tire. */
+export function isUsableSize(raw: string): boolean {
+  const value = parseTireSize(raw);
+  return !!value && value.rimDiameterIn >= 10 && value.rimDiameterIn <= 36 &&
+    value.sectionWidthMm > 0 && geometryOf(value).sidewallMm > 18;
+}
+
 /** True when there is enough to render: a calibrated photo and a fitted size. */
 export function canVisualize(rec: VehicleRecord): boolean {
   const photo = wheelsOf(rec).photo;
-  return !!photo && photo.calibration.pixelsPerInch > 0 && !!parseTireSize(photo.fittedTireSize);
+  return !!photo && photo.calibration.pixelsPerInch > 0 && isUsableSize(photo.fittedTireSize);
 }
 
 /**
@@ -112,6 +117,36 @@ export function suggestedSizes(fitted: string): string[] {
     out.push(`${size.sectionWidthMm}/${aspect}R${rim}`);
   }
   return out;
+}
+
+/** Change the bead diameter. With auto sizing, aim for the same outside
+ * diameter and round the sidewall to the nearest five aspect points. */
+export function resizeWheel(size: TireSize, rim: number, auto: boolean): string | null {
+  if (!Number.isFinite(rim) || rim < 10 || rim > 36) return null;
+  const diameter = geometryOf(size).overallDiameterIn;
+  if (size.kind === 'flotation') {
+    const outer = auto ? diameter : diameter + rim - size.rimDiameterIn;
+    return flotationSize(size, outer, rim);
+  }
+  const aspect = auto
+    ? Math.round(((diameter - rim) * 25.4 * 50 / size.sectionWidthMm) / 5) * 5
+    : size.aspectRatio;
+  const result = `${size.sectionWidthMm}/${Math.max(20, Math.min(85, aspect))}R${rim}`;
+  return isUsableSize(result) ? result : null;
+}
+
+function flotationSize(size: TireSize, diameter: number, rim: number): string | null {
+  const result = `${Number(diameter.toFixed(2))}x${(size.sectionWidthMm / 25.4).toFixed(2)}R${rim}`;
+  return isUsableSize(result) ? result : null;
+}
+
+/** Increasing tire height leaves the metal wheel alone. */
+export function resizeTire(size: TireSize, step: -1 | 1): string | null {
+  if (size.kind === 'flotation') {
+    return flotationSize(size, geometryOf(size).overallDiameterIn + step, size.rimDiameterIn);
+  }
+  const result = stepTireSize(size.raw, 'aspect', step);
+  return result && isUsableSize(result) ? result : null;
 }
 
 /** The dimension a stepper adjusts. */

@@ -56,12 +56,21 @@ export interface VehicleRecord {
 }
 
 /** Calibration measured against one photo, in that photo's pixel space. */
-export interface WheelCalibration {
+export interface WheelPlacement {
   /** Scale derived from the traced circle. */
   pixelsPerInch: number;
   /** Wheel centre, in image pixels. */
   centerX: number;
   centerY: number;
+  /** Horizontal/vertical radius ratio and visible rim/tire radius ratio. */
+  widthRatio?: number;
+  lipRatio?: number;
+  /** Visible centre cap as a fraction of the outer tire radius, when detected. */
+  hubRatio?: number;
+}
+
+export interface WheelCalibration extends WheelPlacement {
+  secondWheel?: WheelPlacement;
   /** Dimensions the measurement was taken against, so it can be re-scaled. */
   imageWidth: number;
   imageHeight: number;

@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
-import { AppData, VehicleRecord } from './core/types';
-import { dueDescription, dueTasks, vehicleName } from './features/maintenance/logic';
+import { AppData } from './core/types';
+import { attentionAt, computeTasks, serviceDueAt, vehicleName } from './features/maintenance/logic';
 import { cadenceDays, cadenceLabel, maintenanceCadenceDays } from './features/maintenance/cadence';
 
 const supported = Platform.OS !== 'web';
@@ -42,97 +42,105 @@ export async function requestNotificationPermission(): Promise<boolean> {
 const androidChannel =
   Platform.OS === 'android' ? { channelId: 'maintenance-reminders' } : {};
 
-/**
- * Reschedule every notification across all vehicles to match current state:
- *  - one weekly reminder per due maintenance task (until it's checked off), and
- *  - one recurring mileage-update prompt per vehicle on its chosen cadence.
- * Tapping any notification carries a { vehicleId, kind } payload so the app can
- * jump straight to the right car.
- */
-export async function syncAllReminders(data: AppData): Promise<void> {
-  if (!supported) return;
-  const granted = await requestNotificationPermission();
-  if (!granted) return;
+const DAY = 86_400_000;
 
-  await Notifications.cancelAllScheduledNotificationsAsync();
-
-  const weekday = new Date().getDay() + 1; // expo: 1 = Sunday … 7 = Saturday
-
-  for (const rec of data.vehicles) {
-    const label = vehicleName(rec);
-
-    // Maintenance reminders repeat at the vehicle's chosen frequency.
-    // Daily/weekly use calendar triggers (fixed clock time, no drift);
-    // longer frequencies use an interval, which restarts when reminders
-    // re-sync — best effort on native, exact on the web/PWA path.
-    const maintDays = maintenanceCadenceDays(rec);
-    const maintTrigger: Notifications.NotificationTriggerInput =
-      maintDays === 1
-        ? {
-            type: Notifications.SchedulableTriggerInputTypes.DAILY,
-            hour: data.reminderHour,
-            minute: 0,
-          }
-        : maintDays === 7
-          ? {
-              type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
-              weekday,
-              hour: data.reminderHour,
-              minute: 0,
-            }
-          : {
-              type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-              seconds: maintDays * 86_400,
-              repeats: true,
-            };
-
-    for (const task of dueTasks(rec)) {
-      const overdueText = dueDescription(task);
-      await Notifications.scheduleNotificationAsync({
-        content: {
-          title: `🔧 Maintenance due: ${task.item.name}`,
-          body: `${task.item.name} is ${overdueText} on your ${label}. Open the app and check it off once it's done.`,
-          data: { vehicleId: rec.id, kind: 'maintenance' } satisfies NotificationTap,
-          ...androidChannel,
-        },
-        trigger: maintTrigger,
-      });
-    }
-
-    // Fire when the reading actually goes stale (measured from the last
-    // odometer update, not from now — a repeating interval would restart on
-    // every app change and could postpone the prompt forever). One-shot:
-    // every sync re-arms it, and tapping it opens the app, which re-syncs.
-    const elapsedS = rec.mileageUpdatedAt
-      ? Math.max(0, (Date.now() - Date.parse(rec.mileageUpdatedAt)) / 1000)
-      : 0;
-    const remainingS = cadenceDays(rec) * 86_400 - elapsedS;
-    await Notifications.scheduleNotificationAsync({
-      content: {
-        title: `🧭 Update your mileage`,
-        body: `Time to refresh the odometer on your ${label} (${cadenceLabel(rec)}). Tap to update it.`,
-        data: { vehicleId: rec.id, kind: 'mileage' } satisfies NotificationTap,
-        ...androidChannel,
-      },
-      trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-        seconds: Math.max(Math.round(remainingS), 3600), // if already stale, nudge in an hour
-        repeats: false,
-      },
-    });
+function repeat(days: number, hour: number): Notifications.NotificationTriggerInput {
+  const types = Notifications.SchedulableTriggerInputTypes;
+  if (days === 1) return { type: types.DAILY, hour, minute: 0, ...androidChannel };
+  if (days === 7) {
+    return { type: types.WEEKLY, weekday: new Date().getDay() + 1, hour, minute: 0, ...androidChannel };
   }
+  return { type: types.TIME_INTERVAL, seconds: days * 86400, repeats: true, ...androidChannel };
 }
 
-/** Subscribe to notification taps. Returns an unsubscribe function. */
-export function addNotificationResponseListener(
-  handler: (tap: NotificationTap) => void,
-): () => void {
-  if (!supported) return () => {};
-  const sub = Notifications.addNotificationResponseReceivedListener((response) => {
-    const data = response.notification.request.content.data as Partial<NotificationTap>;
-    if (data?.vehicleId && data?.kind) {
-      handler({ vehicleId: data.vehicleId, kind: data.kind });
+function plan(data: AppData, now: number) {
+  const requests = new Map<string, Notifications.NotificationRequestInput>();
+  for (const rec of data.vehicles) {
+    const label = vehicleName(rec);
+    const days = maintenanceCadenceDays(rec);
+    const add = (key: string, kind: NotificationKind, title: string, body: string,
+      revision: unknown[], at?: number) => {
+      const identifier = `mt:${encodeURIComponent(rec.id)}:${key}`;
+      const scheduleKey = JSON.stringify([title, body, ...revision, at]);
+      requests.set(identifier, {
+        identifier,
+        content: { title, body, data: { vehicleId: rec.id, kind, scheduleKey } },
+        trigger: at === undefined ? repeat(days, data.reminderHour)
+          : { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(at), ...androidChannel },
+      });
+    };
+
+    for (const task of computeTasks(rec, now)) {
+      const key = 'service:' + encodeURIComponent(task.item.id);
+      const title = `🔧 ${task.item.name}`;
+      const body = `Check the maintenance schedule for your ${label}. Mark this service complete when it's done.`;
+      const revision = [days, data.reminderHour, task.state.lastDoneDate, task.nextDueMileage];
+      if (task.status !== 'ok') {
+        // Preserve the OS's existing repeat anchor through unrelated edits.
+        add(key, 'maintenance', title, body, revision);
+      } else {
+        const start = attentionAt(task);
+        if (start === null) continue;
+        add(key, 'maintenance', title, body, revision, start);
+        // Follow up on the selected cadence even if the app stays closed.
+        const step = days * DAY;
+        add(key + ':next', 'maintenance', title, body, revision, start + step);
+        const due = serviceDueAt(task.item, task.state)!;
+        if (start + step < due) {
+          add(key + ':due', 'maintenance', title, body, revision, start + Math.ceil((due - start) / step) * step);
+        }
+      }
     }
-  });
+
+    const updated = Date.parse(rec.mileageUpdatedAt ?? rec.createdAt);
+    const interval = cadenceDays(rec) * DAY;
+    const staleAt = updated + interval;
+    const next = staleAt > now ? staleAt : staleAt + (Math.floor((now - staleAt) / interval) + 1) * interval;
+    add('mileage', 'mileage', '🧭 Update your mileage',
+      `Time to refresh the odometer on your ${label} (${cadenceLabel(rec)}). Tap to update it.`,
+      [updated, interval], next);
+  }
+  return requests;
+}
+
+async function reconcile(data: AppData) {
+  if (!(await requestNotificationPermission())) return;
+  const pending = await Notifications.getAllScheduledNotificationsAsync();
+  const wanted = plan(data, Date.now());
+  for (const old of pending) {
+    const next = wanted.get(old.identifier);
+    const info = old.content.data;
+    if (next && info?.scheduleKey === next.content.data?.scheduleKey) {
+      wanted.delete(old.identifier);
+    } else if (old.identifier.startsWith('mt:') ||
+        (info?.vehicleId && (info.kind === 'maintenance' || info.kind === 'mileage'))) {
+      // Also retire the previous version's randomly identified reminders.
+      await Notifications.cancelScheduledNotificationAsync(old.identifier);
+    }
+  }
+  for (const request of wanted.values()) await Notifications.scheduleNotificationAsync(request);
+}
+
+let syncQueue = Promise.resolve();
+
+export function syncAllReminders(data: AppData): Promise<void> {
+  if (!supported) return Promise.resolve();
+  const work = syncQueue.then(() => reconcile(data));
+  syncQueue = work.catch(() => {});
+  return work;
+}
+
+export function addNotificationResponseListener(handler: (tap: NotificationTap) => void): () => void {
+  if (!supported) return () => {};
+  const handle = (response: Notifications.NotificationResponse) => {
+    const data = response.notification.request.content.data;
+    if (typeof data?.vehicleId === 'string' && (data.kind === 'mileage' || data.kind === 'maintenance')) {
+      handler({ vehicleId: data.vehicleId, kind: data.kind });
+      Notifications.clearLastNotificationResponse();
+    }
+  };
+  const sub = Notifications.addNotificationResponseReceivedListener(handle);
+  const initial = Notifications.getLastNotificationResponse();
+  if (initial) handle(initial);
   return () => sub.remove();
 }

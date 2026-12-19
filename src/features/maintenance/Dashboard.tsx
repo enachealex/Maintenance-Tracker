@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   OIL_TYPES,
@@ -47,7 +47,7 @@ export default function Dashboard({
   onBack: () => void;
   onRemove: () => void;
 }) {
-  const tasks = useMemo(() => computeTasks(rec), [rec]);
+  const tasks = computeTasks(rec);
   const overdue = tasks.filter((t) => t.status === 'overdue');
   const dueSoon = tasks.filter((t) => t.status === 'due-soon');
   const upcoming = tasks.filter((t) => t.status === 'ok');
@@ -91,7 +91,7 @@ export default function Dashboard({
 
   const saveMileage = () => {
     const m = parseInt(mileageText.replace(/[^0-9]/g, ''), 10);
-    if (m > 0) {
+    if (Number.isSafeInteger(m) && m > 0) {
       onUpdateMileage(m);
       setEditingMileage(false);
     }
@@ -110,19 +110,19 @@ export default function Dashboard({
       : CADENCE_OPTIONS.find((o) => o.key === cadence)!.label;
 
   const chooseCadence = (cadence: MileageCadence) => {
-    const days = parseInt(customDaysText.replace(/[^0-9]/g, ''), 10) || rec.mileageCustomDays;
+    const days = rec.mileageCustomDays;
     onSetCadence(cadence, days);
   };
 
   const chooseMaintCadence = (cadence: MileageCadence) => {
-    const days = parseInt(maintDaysText.replace(/[^0-9]/g, ''), 10) || rec.maintenanceCustomDays || 7;
+    const days = rec.maintenanceCustomDays;
     onSetMaintenanceCadence(cadence, days);
   };
 
   const saveCustomItem = () => {
     const name = customName.trim();
     const intervalMiles = parseInt(customInterval.replace(/[^0-9]/g, ''), 10);
-    if (!name || !(intervalMiles > 0)) return;
+    if (!name || !Number.isSafeInteger(intervalMiles) || intervalMiles <= 0) return;
     const agoDigits = customLastAgo.replace(/[^0-9]/g, '');
     const milesAgo = agoDigits === '' ? null : Math.min(parseInt(agoDigits, 10), rec.currentMileage);
     onAddCustomItem({ name, intervalMiles, milesAgo });
@@ -223,6 +223,7 @@ export default function Dashboard({
             label="Mileage reminder: every how many days?"
             value={customDaysText}
             onChangeText={(t) => {
+              if (t.replace(/[^0-9]/g, '').length > 5) return;
               setCustomDaysText(t);
               const d = parseInt(t.replace(/[^0-9]/g, ''), 10);
               if (d > 0) onSetCadence('custom', d);
@@ -243,6 +244,7 @@ export default function Dashboard({
             label="Maintenance reminder: every how many days?"
             value={maintDaysText}
             onChangeText={(t) => {
+              if (t.replace(/[^0-9]/g, '').length > 5) return;
               setMaintDaysText(t);
               const d = parseInt(t.replace(/[^0-9]/g, ''), 10);
               if (d > 0) onSetMaintenanceCadence('custom', d);
@@ -274,7 +276,7 @@ export default function Dashboard({
         ))}
       </Section>
 
-      <Section title={`Due soon (${dueSoon.length})`} empty="Nothing coming up in the next 500 miles.">
+      <Section title={`Due soon (${dueSoon.length})`} empty="No services due soon.">
         {dueSoon.map((t) => (
           <TaskRow
             key={t.item.id}

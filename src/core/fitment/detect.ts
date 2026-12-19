@@ -1,19 +1,11 @@
-/**
- * Wheel auto-detection on a car photo.
- *
- * Pure pixel math — no canvas, no DOM — so it runs anywhere something hands
- * it RGBA bytes and is testable with synthetic images. A tire reads as a
- * dark ring with a brighter wheel face inside it and (usually) brighter
- * bodywork outside; the detector scores circles on exactly that contrast
- * instead of running a general Hough transform, because this is the only
- * shape it will ever be asked for.
- */
+export { findWheelRings as detectWheels } from './rings';
+export type { DetectedWheel } from './rings';
 
 export interface ImageDataLike {
   width: number;
   height: number;
   /** RGBA, row-major — what canvas getImageData().data gives. */
-  data: Uint8ClampedArray | number[];
+  data: Uint8ClampedArray | Uint8Array | number[];
 }
 
 export interface DetectedCircle {
@@ -199,52 +191,6 @@ export function refineCircle(
     fitted = fit;
   }
   return { ...fitted, score: best.score };
-}
-
-/** Candidates must score at least this to count as a wheel at all. */
-const MIN_SCORE = 0.22;
-
-/**
- * Find up to two wheels in a (reasonably small) car photo. Returns the
- * strongest circles, best first; empty when nothing ring-like stands out —
- * a flat or busy image must yield nothing rather than a confident guess.
- */
-export function detectWheels(img: ImageDataLike): DetectedCircle[] {
-  const minDim = Math.min(img.width, img.height);
-  const rMin = Math.max(6, Math.round(minDim * 0.05));
-  const rMax = Math.round(minDim * 0.28);
-  const step = Math.max(2, Math.round(minDim / 90));
-
-  // Wheels live in the lower half of a car photo; down-weight circles found
-  // above it by not looking there at all.
-  const yMin = Math.round(img.height * 0.35);
-  const yMax = Math.round(img.height * 0.95);
-
-  const candidates: DetectedCircle[] = [];
-  for (let y = yMin; y <= yMax; y += step) {
-    for (let x = 0; x < img.width; x += step) {
-      let localBest: DetectedCircle | null = null;
-      for (let r = rMin; r <= rMax; r = Math.max(r + 1, Math.round(r * 1.18))) {
-        const score = circleScore(img, x, y, r, 24);
-        if (score > MIN_SCORE && (!localBest || score > localBest.score)) {
-          localBest = { x, y, r, score };
-        }
-      }
-      if (localBest) candidates.push(localBest);
-    }
-  }
-  if (candidates.length === 0) return [];
-
-  candidates.sort((a, b) => b.score - a.score);
-
-  // Non-maximum suppression, then a precise local refinement of the winners.
-  const picked: DetectedCircle[] = [];
-  for (const c of candidates) {
-    if (picked.length >= 2) break;
-    if (picked.some((p) => Math.hypot(p.x - c.x, p.y - c.y) < (p.r + c.r) * 1.2)) continue;
-    picked.push(refineCircle(img, c, Math.max(4, step), Math.max(3, Math.round(c.r * 0.25))));
-  }
-  return picked.filter((p) => p.score > MIN_SCORE);
 }
 
 /**

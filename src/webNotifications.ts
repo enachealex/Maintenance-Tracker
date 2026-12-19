@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 import { AppData } from './core/types';
-import { dueCount, vehicleName } from './features/maintenance/logic';
+import { attentionAt, computeTasks, dueCount, vehicleName } from './features/maintenance/logic';
 import { cadenceDays, maintenanceCadenceDays } from './features/maintenance/cadence';
 import { PUSH_SERVER_URL, VAPID_PUBLIC_KEY } from './pushConfig';
 
@@ -36,9 +36,10 @@ export function getPermission(): PermState {
 let registration: ServiceWorkerRegistration | null = null;
 
 export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
-  if (!canNotify()) return null;
+  if (!isWeb || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
   try {
-    registration = await navigator.serviceWorker.register('/sw.js');
+    const reg = await navigator.serviceWorker.register('/sw.js');
+    registration = reg.active ? reg : await navigator.serviceWorker.ready;
     return registration;
   } catch {
     return null;
@@ -46,10 +47,10 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
 }
 
 async function getRegistration(): Promise<ServiceWorkerRegistration | null> {
-  if (registration) return registration;
-  if (!canNotify()) return null;
-  registration =
-    (await navigator.serviceWorker.getRegistration()) ?? (await registerServiceWorker());
+  if (registration || !canNotify()) return registration;
+  const reg = await navigator.serviceWorker.getRegistration();
+  if (!reg) return registerServiceWorker();
+  registration = reg.active ? reg : await navigator.serviceWorker.ready;
   return registration;
 }
 
@@ -72,9 +73,9 @@ export async function requestPersistentStorage(): Promise<void> {
 /** Request permission. Must be called from a user gesture (tap). */
 export async function requestPermission(): Promise<PermState> {
   if (!canNotify()) return 'unsupported';
-  await registerServiceWorker();
   try {
-    const result = (await Notification.requestPermission()) as PermState;
+    // Some mobile browsers require the permission request in the original tap.
+    const result = await Notification.requestPermission();
     if (result === 'granted') await requestPersistentStorage();
     return result;
   } catch {
@@ -88,33 +89,51 @@ export async function requestPermission(): Promise<PermState> {
  * All vehicles are included (a vehicle with nothing due can still have a
  * stale odometer reading).
  */
-function buildSnapshot(data: AppData) {
+export function buildSnapshot(data: AppData, now = Date.now()) {
   return {
-    vehicles: data.vehicles.map((v) => ({
-      id: v.id,
-      name: vehicleName(v),
-      due: dueCount(v),
-      mileageUpdatedAt: v.mileageUpdatedAt,
-      cadenceDays: cadenceDays(v),
-      maintenanceCadenceDays: maintenanceCadenceDays(v),
-    })),
-    savedAt: Date.now(),
+    vehicles: data.vehicles.map((v) => {
+      const tasks = computeTasks(v, now);
+      const attention = tasks.filter((t) => t.status === 'ok').map(attentionAt)
+        .filter((time): time is number => time !== null);
+      return {
+        id: v.id,
+        name: vehicleName(v),
+        due: tasks.filter((t) => t.status !== 'ok').length,
+        attention,
+        mileageUpdatedAt: v.mileageUpdatedAt,
+        cadenceDays: cadenceDays(v),
+        maintenanceCadenceDays: maintenanceCadenceDays(v),
+      };
+    }),
+    savedAt: now,
   };
 }
 
-/** Persist the due snapshot where the service worker can read it (SWs have no localStorage). */
-async function writeSnapshot(data: AppData): Promise<void> {
-  try {
-    const cache = await caches.open('mt-data');
-    await cache.put(
-      '/snapshot.json',
-      new Response(JSON.stringify(buildSnapshot(data)), {
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
-  } catch {
-    /* Cache API unavailable */
+// Send only anonymous wake times and intervals. The worker has no vehicle IDs,
+// names, odometer readings or service descriptions.
+type Wake = { from: number; days: number };
+async function writeSnapshot(data: AppData): Promise<Wake[]> {
+  const snapshot = buildSnapshot(data);
+  const cache = await caches.open('mt-data');
+  await cache.put('/snapshot.json', Response.json(snapshot));
+  const previous = await cache.match('/notify-state.json');
+  const state = previous ? await previous.json() : {};
+  const wakes: Wake[] = [];
+  const day = 86_400_000;
+  for (const v of snapshot.vehicles) {
+    if (v.mileageUpdatedAt) {
+      wakes.push({
+        from: Math.max(Date.parse(v.mileageUpdatedAt), state.mileage?.[v.id] ?? 0) + v.cadenceDays * day,
+        days: v.cadenceDays,
+      });
+    }
+    if (v.due || v.attention.length) {
+      const first = v.due ? snapshot.savedAt : Math.min(...v.attention);
+      const next = (state.maint?.[v.id] ?? 0) + v.maintenanceCadenceDays * day;
+      wakes.push({ from: Math.max(first, next), days: v.maintenanceCadenceDays });
+    }
   }
+  return wakes;
 }
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
@@ -132,25 +151,23 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
  * Android also gets on-device background sync). The push carries no data — the
  * service worker renders reminders from the on-device snapshot.
  */
-async function subscribeToPush(reg: ServiceWorkerRegistration): Promise<void> {
-  if (!PUSH_SERVER_URL || !VAPID_PUBLIC_KEY) return;
-  if (!('pushManager' in reg)) return;
-  try {
-    let sub = await reg.pushManager.getSubscription();
-    if (!sub) {
-      sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as BufferSource,
-      });
-    }
-    await fetch(`${PUSH_SERVER_URL}/subscribe`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(sub),
+async function subscribeToPush(reg: ServiceWorkerRegistration, wakes: Wake[]): Promise<void> {
+  if (!PUSH_SERVER_URL || !VAPID_PUBLIC_KEY || !('pushManager' in reg)) return;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    if (!wakes.length) return;
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as BufferSource,
     });
-  } catch {
-    /* push unsupported or offline — background sync still covers Android */
   }
+  const response = await fetch(`${PUSH_SERVER_URL}/${wakes.length ? 'subscribe' : 'unsubscribe'}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...sub.toJSON(), wakes }),
+    signal: AbortSignal.timeout?.(15000),
+  });
+  if (!response.ok) throw new Error('Unable to register reminder schedule');
 }
 
 async function ensureBackgroundSync(reg: ServiceWorkerRegistration): Promise<void> {
@@ -181,8 +198,9 @@ async function showNotification(reg: ServiceWorkerRegistration | null, title: st
     } else {
       new Notification(title, { body }); // desktop fallback
     }
+    return true;
   } catch {
-    /* mobile browsers require the SW path; ignore if it fails */
+    return false;
   }
 }
 
@@ -192,30 +210,27 @@ async function showNotification(reg: ServiceWorkerRegistration | null, title: st
  * confirmation notification (we otherwise stay quiet while the app is open —
  * the in-app badges already show what's due).
  */
-export async function syncWebReminders(
+let webQueue = Promise.resolve();
+
+export function syncWebReminders(data: AppData, options?: { confirm?: boolean }) {
+  const work = webQueue.then(() => updateWebReminders(data, options));
+  webQueue = work.catch(() => {});
+  return work;
+}
+
+async function updateWebReminders(
   data: AppData,
   { confirm = false }: { confirm?: boolean } = {},
 ): Promise<void> {
   if (getPermission() !== 'granted') return;
   const reg = await getRegistration();
-  await writeSnapshot(data);
+  const wakes = await writeSnapshot(data);
   if (reg) {
     await ensureBackgroundSync(reg); // Android offline background reminders
-    await subscribeToPush(reg); // server push (all platforms)
+    await subscribeToPush(reg, wakes); // server push (all platforms)
   }
 
-  if (!confirm) return;
-  const due = data.vehicles.filter((v) => dueCount(v) > 0);
-  const total = due.reduce((sum, v) => sum + dueCount(v), 0);
-  if (total === 0) {
-    await showNotification(reg, '✅ Reminders on', "You're all caught up — we'll let you know when something's due.");
-  } else {
-    await showNotification(
-      reg,
-      `🔔 Reminders on — ${total} item${total > 1 ? 's' : ''} due`,
-      due.map((v) => `${vehicleName(v)}: ${dueCount(v)} due`).join(' · '),
-    );
-  }
+  if (confirm && !(await sendTestReminder(data))) throw new Error('Reminder display failed');
 }
 
 export interface WebTap {
@@ -259,17 +274,19 @@ export function addWebNotificationTapListener(handler: (tap: WebTap) => void): (
 /** Fire a reminder right now so the user can confirm notifications work on their device. */
 export async function sendTestReminder(data: AppData): Promise<boolean> {
   if (getPermission() !== 'granted') return false;
-  const reg = await getRegistration();
-  const due = data.vehicles.filter((v) => dueCount(v) > 0);
-  const total = due.reduce((sum, v) => sum + dueCount(v), 0);
-  if (total > 0) {
-    await showNotification(
-      reg,
-      `🔧 ${total} maintenance item${total > 1 ? 's' : ''} due`,
-      due.map((v) => `${vehicleName(v)}: ${dueCount(v)} due`).join(' · '),
-    );
-  } else {
-    await showNotification(reg, '🔔 Test reminder', "This is how reminders will look. You're all caught up right now.");
+  try {
+    const reg = await getRegistration();
+    const due = data.vehicles.filter((v) => dueCount(v) > 0);
+    const total = due.reduce((sum, v) => sum + dueCount(v), 0);
+    if (total > 0) {
+      return showNotification(
+        reg,
+        `🔧 ${total} maintenance item${total > 1 ? 's' : ''} due`,
+        due.map((v) => `${vehicleName(v)}: ${dueCount(v)} due`).join(' · '),
+      );
+    }
+    return showNotification(reg, '🔔 Test reminder', "This is how reminders will look. You're all caught up right now.");
+  } catch {
+    return false;
   }
-  return true;
 }

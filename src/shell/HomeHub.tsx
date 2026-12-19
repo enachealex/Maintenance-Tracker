@@ -27,9 +27,8 @@ export default function HomeHub({
   onOpenWheels: (id: string) => void;
   onAddVehicle: () => void;
   onNotificationsEnabled: () => void;
-  onSendTestReminder: () => void;
+  onSendTestReminder: () => Promise<boolean>;
   onExportBackup: () => void;
-  /** Absent on native, where there's no file picker. */
   onImportBackup?: () => void;
 }) {
   const totalDue = vehicles.reduce((sum, v) => sum + dueCount(v), 0);
@@ -120,8 +119,8 @@ export default function HomeHub({
             )}
           </View>
           <Text style={styles.backupHint}>
-            Your data lives only on this device — export a backup to keep a copy or move to
-            another device.
+            Backups include your garage, service history and tire builds. Photos stay on
+            this device. Reattach them in Tires after moving to another device.
           </Text>
         </View>
       )}

@@ -1,0 +1,88 @@
+import { detectWheels, parseTireSize } from '..';
+import { sourceRadius, wheelMapping } from '../remap';
+import { adjustGuide, detectedGuide, placement, toGuide } from '../../../features/wheels/calibration';
+
+type Wheel = { x: number; y: number; tire: number; rim: number; aspect: number; face: number };
+
+// Dark wheel wells, road, spokes and a centre cap. The detector receives
+// only the finished RGBA raster. No geometry hints are passed with it.
+function scene(wheels: Wheel[], noise = 12) {
+  const width = 400, height = 235;
+  const data = new Uint8ClampedArray(width * height * 4);
+  let seed = 77;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let v = y > 185 ? 84 : (y > 65 && y < 181 ? 160 : 201);
+      for (const wheel of wheels) {
+        const dx = (x - wheel.x) / wheel.aspect, dy = y - wheel.y;
+        const distance = Math.hypot(dx, dy);
+        if (distance < wheel.tire * 1.08 && dy < 0) v = 9;
+        if (distance <= wheel.tire) v = 28;
+        if (distance <= wheel.rim) v = wheel.face;
+        if (distance < wheel.rim - 2 && Math.cos(10 * Math.atan2(dx, dy)) < 0.28) v = 19;
+        if (distance < wheel.rim * 0.21) v = 120;
+      }
+      seed = seed * 16807 % 2147483647;
+      const i = (y * width + x) * 4;
+      data[i] = data[i + 1] = data[i + 2] = v + (seed / 2147483647 - 0.5) * noise;
+      data[i + 3] = 255;
+    }
+  }
+  return { width, height, data };
+}
+
+it.each([[1, 213, 12], [0.85, 213, 15], [1, 80, 20]])(
+  'locates the hub, metal lip and tread for two wheels with aspect %f, brightness %i and noise %i',
+  (aspect, face, noise) => {
+    const wheels = [
+      { x: 88, y: 168, tire: 44, rim: 31, aspect, face },
+      { x: 307, y: 165, tire: 43, rim: 30, aspect, face },
+    ];
+    const hits = detectWheels(scene(wheels, noise));
+    expect(hits).toHaveLength(2);
+    wheels.forEach((wheel, i) => {
+      const hit = hits[i];
+      expect(Math.hypot(hit.x - wheel.x, hit.y - wheel.y)).toBeLessThan(2);
+      expect(Math.abs(hit.r - wheel.tire)).toBeLessThanOrEqual(2);
+      expect(Math.abs(hit.rimRadius - wheel.rim)).toBeLessThanOrEqual(1);
+      expect(Math.abs(hit.widthRatio - aspect)).toBeLessThan(0.07);
+      expect(hit.hubRadius).toBeGreaterThan(4);
+    });
+  },
+);
+
+it('handles a close-up and preserves the hub while changing the wheel and tire', () => {
+  const hits = detectWheels(scene([{ x: 207, y: 120, tire: 100, rim: 75, aspect: 0.8, face: 185 }], 8));
+  expect(hits).toHaveLength(1);
+  const guide = detectedGuide(hits[0], 3, 3);
+  expect(guide.r).toBeCloseTo(300);
+  expect(guide.lip).toBeCloseTo(0.75);
+  const larger = adjustGuide(guide, { r: 320 }, 1200, 705);
+  expect(larger.lip! * larger.r).toBeCloseTo(225);
+  const size = parseTireSize('225/45R17')!;
+  const stored = placement(guide, size);
+  expect(toGuide(stored, size).hub).toBe(guide.hub);
+  const map = wheelMapping(stored, size, parseTireSize('225/40R18')!, 1);
+  expect(map.hub).toBeGreaterThan(0);
+  expect(sourceRadius(map.hub * 0.8, map)).toBeCloseTo(map.hub * 0.8);
+  expect(sourceRadius(map.targetRim, map)).toBeCloseTo(225);
+});
+
+it('distinguishes a bright sidewall rib from the actual metal lip', () => {
+  const image = scene([{ x: 202, y: 144, tire: 44, rim: 29, aspect: 1, face: 185 }], 0);
+  for (let y = 0; y < image.height; y++) {
+    for (let x = 0; x < image.width; x++) {
+      const r = Math.hypot(x - 202, y - 144);
+      if (r <= 36 || r > 44) continue;
+      const i = 4 * (y * image.width + x);
+      image.data.fill(r > 40 ? 10 : 75, i, i + 3);
+    }
+  }
+  const [wheel] = detectWheels(image, 0.73);
+  expect(Math.abs(wheel.rimRadius - 29)).toBeLessThanOrEqual(2);
+  expect(Math.abs(wheel.r - 44)).toBeLessThanOrEqual(2);
+});
+
+it('rejects a noisy scene with no concentric wheels', () => {
+  expect(detectWheels(scene([], 100))).toEqual([]);
+});

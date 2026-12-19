@@ -1,20 +1,21 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Button, Card, Screen } from '../../components/ui';
 import { colors, spacing } from '../../theme';
 import { VehicleRecord, VehiclePhoto } from '../../core/types';
-import VehicleList, { VehicleCard } from '../../shell/VehicleList';
+import VehicleList from '../../shell/VehicleList';
 import { vehicleName } from '../maintenance/logic';
 import { compareFitment, parseTireSize } from '../../core/fitment';
 import { lookupOemTireSize } from '../../core/oemTires';
-import { canVisualize, fittedSizeOf, suggestedSizes, wheelsOf } from './logic';
-import SizePickers from './SizePickers';
+import { canVisualize, isUsableSize, fittedSizeOf, suggestedSizes, wheelsOf } from './logic';
+import SizeControls from './SizeControls';
 import { shopLinksFor } from './shop';
 import { shareBuild } from './shareBuild';
 import TireSizeInput from './TireSizeInput';
 import WheelPreview from './WheelPreview';
 import CalibrateScreen from './CalibrateScreen';
-import { deleteVehiclePhoto, persistVehiclePhoto } from '../../core/photoStore';
+import { usePhotoUri } from './usePhotoUri';
+import { persistVehiclePhoto } from '../../core/photoStore';
 
 /**
  * Tires tab: pick a vehicle, calibrate one photo of it, then try tire sizes.
@@ -56,7 +57,19 @@ export default function WheelsTab({
   const selected = selectedId ? vehicles.find((v) => v.id === selectedId) : undefined;
 
   const [calibrating, setCalibrating] = useState(false);
-  const [proposed, setProposed] = useState('');
+  const [proposed, setCandidate] = useState('');
+  const [before, setBefore] = useState(false);
+  const [focus, setFocus] = useState<number>();
+  const [editing, setEditing] = useState(false);
+  const [sizeDraft, setSizeDraft] = useState('');
+  const [factoryDraft, setFactoryDraft] = useState('');
+  const [failedUri, setFailedUri] = useState<string>();
+  const photo = selected?.wheels?.photo;
+  const url = usePhotoUri(photo?.uri);
+  const onPreviewError = useCallback(() => setFailedUri(photo?.uri), [photo?.uri]);
+  const missing = !!photo && (url === null || failedUri === photo.uri);
+  const [availableWidth, setAvailableWidth] = useState<number>();
+  const setProposed = (size: string) => { setCandidate(size); setBefore(false); };
   const [switching, setSwitching] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const previewRef = useRef<React.ComponentRef<typeof View>>(null);
@@ -65,16 +78,6 @@ export default function WheelsTab({
     setNotice(msg);
     setTimeout(() => setNotice(null), 2500);
   };
-
-  // The working size belongs to a vehicle, not to the tab. Without this, the
-  // size being tried on one car silently carries over when switching to
-  // another — and the pickers then start from the wrong base.
-  useEffect(() => {
-    setProposed('');
-    setCalibrating(false);
-    setSwitching(false);
-    setNotice(null);
-  }, [selectedId]);
 
   // First open for a vehicle with no recorded factory size: pre-fill it from
   // the curated fitment table. A suggestion to edit, never a lock — the
@@ -117,20 +120,13 @@ export default function WheelsTab({
     return (
       <CalibrateScreen
         initialFittedSize={fitted ?? ''}
-        onDone={async (photo) => {
-          // The picker's URI is session-only (blob: on web, cache dir on
-          // native). Move the bytes somewhere durable and persist that
-          // reference instead — photo bytes never enter AppData.
-          const previous = wheelsOf(selected).photo?.uri;
-          try {
-            const stored = await persistVehiclePhoto(selected.id, photo.uri);
-            onSetPhoto(selected.id, { ...photo, uri: stored });
-            if (previous && previous !== stored) deleteVehiclePhoto(previous);
-          } catch {
-            // Keep the calibration rather than losing the user's work; the
-            // session URI still renders until the app closes.
-            onSetPhoto(selected.id, photo);
-          }
+        existing={photo && url && !missing ? { photo, url } : undefined}
+        onDone={async (next) => {
+          const uri = next.uri === photo?.uri ? next.uri : await persistVehiclePhoto(selected.id, next.uri);
+          onSetPhoto(selected.id, { ...next, uri });
+          setFailedUri(undefined);
+          setBefore(false);
+          setFocus(undefined);
           setCalibrating(false);
         }}
         onCancel={() => setCalibrating(false)}
@@ -138,16 +134,16 @@ export default function WheelsTab({
     );
   }
 
-  const ready = canVisualize(selected);
-  const previewWidth = Math.min(winWidth - spacing.md * 2, 520);
+  const ready = canVisualize(selected) && !missing;
+  const previewWidth = Math.max(1, Math.min(availableWidth ?? winWidth - spacing.md * 2, 820));
   const fittedSize = fitted ? parseTireSize(fitted) : null;
-  const proposedSize = parseTireSize(proposed);
+  const proposedSize = isUsableSize(proposed) ? parseTireSize(proposed) : null;
 
   // The factory size is the comparison baseline when we have one — that's
   // what "is this bigger than stock" means. Without it, deltas are relative
   // to whatever is on the car now.
   const factoryRaw = wheels.placardTireSize?.trim() || null;
-  const factorySize = factoryRaw ? parseTireSize(factoryRaw) : null;
+  const factorySize = factoryRaw && isUsableSize(factoryRaw) ? parseTireSize(factoryRaw) : null;
   const baselineSize = factorySize ?? fittedSize;
   const baselineName = factorySize ? `factory ${factoryRaw}` : `current ${fitted}`;
   // With nothing being tried, current-vs-factory is still worth a card when
@@ -178,14 +174,11 @@ export default function WheelsTab({
         <Text style={styles.backText}>Vehicles</Text>
       </Pressable>
 
-      <Text style={[styles.h1, wide && styles.centered]}>🛞 Tires</Text>
-      <Text style={[styles.sub, wide && styles.centered]}>
-        Trying sizes on your {vehicleName(selected)}.
-      </Text>
-
-      <VehicleCard rec={selected} showDue={false} />
-      <View style={wide && styles.centerRow}>
-        <Button title="Change vehicle" variant="ghost" onPress={() => setSwitching(true)} />
+      <View style={[styles.row, { marginBottom: 12, alignItems: 'center' }]}>
+        <Text style={[styles.h1, { flex: 1 }]}>{vehicleName(selected)}</Text>
+        {others.length > 0 && (
+          <Button title="Switch" variant="ghost" size="compact" onPress={() => setSwitching(true)} />
+        )}
       </View>
 
       {/* Vehicle switcher: a sheet over the current screen, so changing cars
@@ -231,62 +224,52 @@ export default function WheelsTab({
 
       {!ready ? (
         <Card style={styles.setupCard}>
-          <Text style={styles.setupTitle}>Set up a photo first</Text>
+          <Text style={styles.setupTitle}>{missing ? 'Reattach your photo' : photo ? 'Check your alignment' : 'Preview tires on your car'}</Text>
           <Text style={styles.setupBody}>
-            One square-on photo of your car, plus a tap on a wheel to set the scale. It's kept
-            on this device and never uploaded.
+            {missing ? 'This device has no copy of the photo. Your saved builds are still here.'
+              : 'Choose a side view, line up the rings with your wheels and try a size. Photos stay on this device.'}
           </Text>
-          <Button title="📷 Add a photo" onPress={() => setCalibrating(true)} />
-
-          <View style={styles.placard}>
-            <TireSizeInput
-              label="Factory tire size (optional)"
-              value={wheels.placardTireSize ?? ''}
-              onChangeText={(t) => onSetPlacardSize(selected.id, t)}
-              hint="On the sticker inside the driver's door frame. Every car has one — it's a federal requirement."
-            />
-          </View>
+          <Button title={missing ? 'Reattach photo' : photo ? 'Adjust alignment' : 'Add a photo'}
+            disabled={!!photo && url === undefined} onPress={() => setCalibrating(true)} />
+          {!!wheels.placardTireSize && <Text style={styles.setupBody}>
+            Suggested factory size · {wheels.placardTireSize}. Check the size printed on your tires.
+          </Text>}
         </Card>
       ) : (
         <>
-          <Text style={styles.sectionTitle}>Test tire sizes</Text>
           <View style={styles.previewBlock}>
-            <View ref={previewRef} collapsable={false} style={styles.centerRow}>
-              <WheelPreview
-                photo={wheels.photo!}
-                proposedSize={proposedSize ? proposed : null}
-                width={previewWidth}
-              />
+            <View ref={previewRef} collapsable={false} style={styles.centerRow}
+              onLayout={(e) => setAvailableWidth(e.nativeEvent.layout.width)}>
+              {url && photo ? (
+                <WheelPreview key={url} uri={url} photo={photo} focus={focus} onError={onPreviewError}
+                  proposedSize={!before && proposedSize ? proposed : null} width={previewWidth} />
+              ) : <Text style={styles.setupBody}>Loading photo…</Text>}
+            </View>
+            <View style={[styles.actionRow, { marginTop: 8 }]}>
+              {['Original', 'Preview'].map((label, i) => {
+                const selectedMode = i === 0 ? before || !proposedSize : !before && !!proposedSize;
+                return <Pressable key={label} accessibilityRole="button"
+                  accessibilityState={{ selected: selectedMode, disabled: i === 1 && !proposedSize }}
+                  disabled={i === 1 && !proposedSize} onPress={() => setBefore(i === 0)}
+                  style={[styles.mode, selectedMode && styles.activeMode]}>
+                  <Text style={styles.compareTitle}>{label}</Text>
+                  <Text style={styles.modeSize}>{i === 0 ? fitted : proposedSize ? proposed : 'Choose size'}</Text>
+                </Pressable>;
+              })}
+            </View>
+            <View style={styles.tools}>
+              {Platform.OS === 'web' && ['Full photo', 'Wheel 1', ...(photo?.calibration.secondWheel ? ['Wheel 2'] : [])].map((label, i) =>
+                <Pressable accessibilityRole="button" key={label} style={styles.tool}
+                  onPress={() => setFocus(i ? i - 1 : undefined)}>
+                  <Text style={{ color: (focus ?? -1) === i - 1 ? colors.text : colors.textDim }}>{label}</Text>
+                </Pressable>)}
+              <Pressable accessibilityRole="button" style={styles.tool} disabled={!url} onPress={() => setCalibrating(true)}>
+                <Text style={styles.chipText}>Align</Text>
+              </Pressable>
             </View>
           </View>
 
-          <TireSizeInput
-            label="Factory tire size"
-            value={wheels.placardTireSize ?? ''}
-            onChangeText={(t) => onSetPlacardSize(selected.id, t)}
-            hint="Typical factory fitment for this model — verify on the driver's door-jamb sticker."
-          />
-          <TireSizeInput
-            label="Current tire size"
-            value={fitted ?? ''}
-            onChangeText={(t) => onSetFittedSize(selected.id, t)}
-            hint="Read it off the tire sidewall — sidewall photo auto-read is coming."
-          />
-
-          {fittedSize?.kind === 'metric' ? (
-            <SizePickers
-              value={proposed}
-              base={fitted ?? ''}
-              onChange={setProposed}
-            />
-          ) : (
-            <TireSizeInput
-              label="Try a size"
-              value={proposed}
-              onChangeText={setProposed}
-              hint="Type any size — including one nobody sells."
-            />
-          )}
+          {fittedSize && <SizeControls fitted={fittedSize} proposed={proposed} onChange={setProposed} />}
           {fitted && suggestedSizes(fitted).length > 0 && (
             <View style={styles.chipRow}>
               {suggestedSizes(fitted).map((sz) => (
@@ -303,6 +286,30 @@ export default function WheelsTab({
             </View>
           )}
 
+          {editing ? (
+            <Card>
+              <TireSizeInput label="Current tire size" value={sizeDraft} onChangeText={setSizeDraft} />
+              <TireSizeInput label="Factory tire size (optional)" value={factoryDraft} onChangeText={setFactoryDraft} />
+              <View style={styles.actionRow}>
+                <Button title="Cancel" size="compact" variant="ghost" onPress={() => setEditing(false)} />
+                <Button title="Save sizes" size="compact"
+                  disabled={!isUsableSize(sizeDraft) || (!!factoryDraft.trim() && !isUsableSize(factoryDraft))}
+                  onPress={() => {
+                    if (factoryDraft.trim() !== (factoryRaw ?? '')) onSetPlacardSize(selected.id, factoryDraft.trim());
+                    if (sizeDraft.trim() !== fitted) onSetFittedSize(selected.id, sizeDraft.trim());
+                    setEditing(false);
+                  }} />
+              </View>
+            </Card>
+          ) : (
+            <Pressable accessibilityRole="button" style={[styles.row, { marginBottom: 18 }]} onPress={() => {
+              setSizeDraft(fitted ?? '');
+              setFactoryDraft(factoryRaw ?? '');
+              setEditing(true);
+            }}>
+              <Text style={styles.rowLabel}>Fitted {fitted}</Text><Text style={styles.chipText}>Edit sizes</Text>
+            </Pressable>
+          )}
           {comparison && (
             <Card style={styles.numbers}>
               <Text style={styles.compareTitle}>{compareTitle}</Text>
@@ -331,7 +338,7 @@ export default function WheelsTab({
                 </Text>
               ))}
               {comparison.warnings.length === 0 && (
-                <Text style={styles.clean}>✓ Nothing concerning about this change.</Text>
+                <Text style={styles.clean}>No diameter warnings for this size.</Text>
               )}
             </Card>
           )}
@@ -351,6 +358,7 @@ export default function WheelsTab({
               <View style={styles.action}>
                 <Button
                   title="📤 Share"
+                  disabled={before || !url}
                   variant="ghost"
                   onPress={async () => {
                     const result = await shareBuild(wheels.photo!, proposed, previewRef);
@@ -424,10 +432,10 @@ export default function WheelsTab({
           )}
 
           <Text style={styles.fittedNote}>
-            Calibrated against {wheels.photo!.fittedTireSize}, the size fitted in your photo.
+            Preview estimates diameter and sidewall changes. Wheel design and tire width are not simulated.
           </Text>
           <Text style={styles.disclaimer}>
-            Size guidance here is advisory, not a guarantee of fitment or safety. Before
+            This preview cannot confirm fitment or safety. Before
             buying, confirm load rating, clearance, and fit for your exact vehicle with a
             professional installer.
           </Text>
@@ -498,8 +506,12 @@ const styles = StyleSheet.create({
   setupCard: { marginTop: spacing.md, gap: spacing.sm },
   setupTitle: { color: colors.text, fontSize: 16, fontWeight: '800' },
   setupBody: { color: colors.textDim, fontSize: 14, lineHeight: 20, marginBottom: spacing.sm },
-  placard: { marginTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.cardBorder, paddingTop: spacing.md },
-  previewBlock: { marginTop: spacing.md, marginBottom: spacing.lg },
+  previewBlock: { marginBottom: spacing.sm },
+  mode: { flex: 1, borderWidth: 1, borderColor: colors.cardBorder, borderRadius: 12, padding: 10 },
+  activeMode: { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+  modeSize: { color: colors.text, fontWeight: '700', fontSize: 16 },
+  tools: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap' },
+  tool: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 5 },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
   chip: {
     borderWidth: 1,

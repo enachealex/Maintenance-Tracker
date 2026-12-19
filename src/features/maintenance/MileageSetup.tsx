@@ -104,7 +104,7 @@ export default function MileageSetup({
         </Card>
         <Button
           title="Continue"
-          disabled={mileage <= 0 || !oilType}
+          disabled={!Number.isSafeInteger(mileage) || mileage <= 0 || !oilType}
           onPress={() => {
             if (!oilType) return;
             if (items.some((i) => mileage >= i.intervalMiles)) setStep('history');

@@ -27,6 +27,7 @@ export function Screen({
 }) {
   return (
     <ScrollView
+      keyboardShouldPersistTaps="handled"
       style={styles.screenBg}
       contentContainerStyle={[styles.screenContent, { paddingTop: topPadding }]}
     >
@@ -160,6 +161,7 @@ export function SelectField({
   };
 
   const moveHighlight = (delta: number) => {
+    if (!filtered.length) return;
     setHighlight((h) => {
       const next = Math.max(0, Math.min(h + delta, filtered.length - 1));
       listRef.current?.scrollToIndex({ index: next, viewPosition: 0.5 });

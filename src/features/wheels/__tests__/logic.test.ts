@@ -1,5 +1,7 @@
 import {
   addBuild,
+  resizeTire,
+  resizeWheel,
   stepTireSize,
   setFittedSize,
   canVisualize,
@@ -11,6 +13,7 @@ import {
   suggestedSizes,
   wheelsOf,
 } from '../logic';
+import { parseTireSize } from '../../../core/fitment';
 import { VehicleRecord, VehiclePhoto } from '../../../core/types';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -170,6 +173,24 @@ describe('suggestedSizes', () => {
   });
 });
 
+describe('wheel and tire controls', () => {
+  it('recalculates a metric sidewall for direct wheel changes and leaves width intact', () => {
+    const size = parseTireSize('225/45R17 91V')!;
+    expect(resizeWheel(size, 18, true)).toBe('225/40R18');
+    expect(resizeWheel(size, 19, true)).toBe('225/35R19');
+    expect(resizeWheel(size, 19, false)).toBe('225/45R19');
+    expect(resizeTire(size, -1)).toBe('225/40R17');
+  });
+
+  it('changes flotation tire height in inches independently from the rim', () => {
+    const size = parseTireSize('33x12.50R17')!;
+    expect(resizeWheel(size, 18, true)).toBe('33x12.50R18');
+    expect(resizeWheel(size, 18, false)).toBe('34x12.50R18');
+    expect(resizeTire(size, 1)).toBe('34x12.50R17');
+    expect(resizeWheel(size, 33, true)).toBeNull();
+  });
+});
+
 describe('stepTireSize', () => {
   it('steps width by 10mm, aspect by 5, rim by 1"', () => {
     expect(stepTireSize('225/45R17', 'width', 1)).toBe('235/45R17');
@@ -237,7 +258,8 @@ describe('setFittedSize', () => {
     const withPhoto = setPhoto(base, photo);
     const rec = setFittedSize(withPhoto, '225/4');
     const next = wheelsOf(rec).photo!;
-    expect(next.fittedTireSize).toBe('225/4');
+    expect(next.fittedTireSize).toBe('225/45R17');
+    expect(rec).toBe(withPhoto);
     expect(next.calibration.pixelsPerInch).toBe(10);
   });
 });

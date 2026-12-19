@@ -36,11 +36,13 @@ export default function SizePickers({
   value,
   base,
   onChange,
+  onWheelChange,
 }: {
   /** The working size; when unreadable/empty, `base` supplies the dials. */
   value: string;
   base: string;
   onChange: (size: string) => void;
+  onWheelChange: (rim: number) => void;
 }) {
   const shown = parseTireSize(value) ?? parseTireSize(base);
   if (!shown || shown.kind !== 'metric') return null;
@@ -69,7 +71,7 @@ export default function SizePickers({
         label="Wheel"
         options={withValue(RIMS, rim).map((r) => `${r}"`)}
         selected={`${rim}"`}
-        onSelect={(v) => build(width, aspect, Number(v.replace('"', '')))}
+        onSelect={(v) => onWheelChange(Number(v.replace('"', '')))}
       />
     </View>
   );

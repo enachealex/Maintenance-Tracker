@@ -91,19 +91,28 @@ export default {
     return reply({ ok: true, service: 'maintenance-push' });
   },
 
-  // Cron trigger (see wrangler.toml) — nudge every subscribed device.
+  // The daily cron checks which subscriptions need a wake-up.
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(sendToAll(env, 'reminder'));
   },
 };
 
-/**
- * Send a content-less push to every subscription. The payload carries no
- * vehicle data — the device's service worker reads its own local snapshot and
- * renders the reminder, so personal data never reaches this server.
- * Dead subscriptions (404/410) are pruned.
- */
-async function sendToAll(env: Env, kind: string): Promise<number> {
+/** Legacy subscriptions keep their Monday schedule until the app refreshes them. */
+export function shouldWake(wakes: unknown, now: number): boolean {
+  if (!Array.isArray(wakes)) return new Date(now).getUTCDay() === 1;
+  const day = 86_400_000;
+  const today = Math.floor(now / day);
+  // Round up to the first cron tick at or after the requested start.
+  return wakes.some((w) => {
+    if (!Number.isFinite(w?.from) || !Number.isSafeInteger(w.days) || w.days < 1) return false;
+    const start = Math.ceil((w.from - 15 * 3_600_000) / day);
+    return today >= start && (today - start) % w.days === 0;
+  });
+}
+
+export async function sendToAll(
+  env: Env, kind: 'reminder' | 'test', build = buildPushPayload, deliver = fetch,
+): Promise<number> {
   const vapid = {
     subject: env.VAPID_SUBJECT,
     publicKey: env.VAPID_PUBLIC_KEY,
@@ -116,16 +125,17 @@ async function sendToAll(env: Env, kind: string): Promise<number> {
     for (const { name } of list.keys) {
       const raw = await env.SUBSCRIPTIONS.get(name);
       if (!raw) continue;
-      const sub = JSON.parse(raw);
       try {
-        const payload = await buildPushPayload(
+        const { wakes, ...sub } = JSON.parse(raw);
+        if (kind === 'reminder' && !shouldWake(wakes, Date.now())) continue;
+        const payload = await build(
           { data: JSON.stringify({ t: kind }), options: { ttl: 3600 } },
           sub,
           vapid,
         );
-        const res = await fetch(sub.endpoint, payload);
+        const res = await deliver(sub.endpoint, payload);
         if (res.status === 404 || res.status === 410) await env.SUBSCRIPTIONS.delete(name);
-        else sent++;
+        else if (res.ok) sent++;
       } catch {
         /* transient error — leave the subscription in place for next time */
       }

@@ -9,10 +9,10 @@ import { AppData, VehicleRecord } from './types';
  *  1. KEY never changes. Renaming it makes every existing install look empty.
  *     The v1 in the name is the storage-format lineage, not SCHEMA_VERSION —
  *     it stays put even as the schema moves on.
- *  2. migrate() only ever adds. It spreads the stored object, so unknown and
+ *  2. Migration only ever adds. It spreads the stored object, so unknown and
  *     future fields survive; defaults are applied under the spread so a user's
  *     existing value always wins.
- *  3. New fields ship with a default backfilled in migrate(), never as a
+ *  3. New fields ship with a default backfilled in readVehicle(), never as a
  *     required field with no fallback.
  *  4. App.tsx saves immediately after loading, which means a lossy migrate() is
  *     destructive on the first launch of an update. Anything dropped is gone.
@@ -47,71 +47,128 @@ export function newVehicleRecord(fields: Partial<VehicleRecord> & Pick<VehicleRe
   };
 }
 
-/**
- * Read + migrate persisted data. The v1 shape held a single vehicle at the
- * top level; v2 holds a `vehicles` array. Existing users are migrated so
- * they don't lose the car they set up.
- */
-function migrate(parsed: any): AppData {
-  if (Array.isArray(parsed?.vehicles)) {
-    return {
-      ...DEFAULT_DATA,
-      ...parsed,
-      // vehicles saved before newer fields existed need the defaults filled in
-      vehicles: parsed.vehicles.map((v: any) => ({
-        customItems: [],
-        maintenanceCadence: 'weekly',
-        maintenanceCustomDays: 7,
-        oilType: 'synthetic-blend',
-        ...v,
-      })),
-      schemaVersion: SCHEMA_VERSION,
-    };
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === 'object' && !Array.isArray(v);
+const text = (v: unknown): v is string => typeof v === 'string' && !!v.trim();
+const mileage = (n: unknown): n is number =>
+  typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+const positive = (n: unknown): n is number => mileage(n) && n > 0;
+function date(v: unknown): boolean {
+  if (!text(v) || !/^\d{4}-\d{2}-\d{2}(?:T|$)/.test(v) || !Number.isFinite(Date.parse(v))) return false;
+  // Date.parse can silently roll a nonexistent day into the next month.
+  const day = v.slice(0, 10);
+  return new Date(day).toISOString().slice(0, 10) === day;
+}
+const cadence = (v: unknown) => ['daily', 'weekly', 'biweekly', 'monthly', 'custom'].includes(String(v)) && text(v);
+
+function uniqueIds(items: unknown[]): boolean {
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (!isObject(item) || !text(item.id) || seen.has(item.id)) return false;
+    seen.add(item.id);
   }
-  const vehicles: VehicleRecord[] = [];
-  if (parsed?.vehicle && parsed?.onboarded) {
-    vehicles.push(
-      newVehicleRecord({
-        vehicle: parsed.vehicle,
-        currentMileage: parsed.currentMileage ?? 0,
-        mileageUpdatedAt: parsed.mileageUpdatedAt ?? null,
-        tasks: parsed.tasks ?? {},
-      }),
-    );
-  }
-  return { vehicles, reminderHour: parsed?.reminderHour ?? 9, schemaVersion: SCHEMA_VERSION };
+  return true;
 }
 
-/**
- * Parse a user-picked backup file. Returns null unless the content looks like
- * Maintenance Tracker data (current or v1 shape). Runs the same migration as
- * loadData so backups made by older app versions restore cleanly.
- */
+function placement(p: unknown): boolean {
+  return isObject(p) && Number.isFinite(p.centerX) && Number.isFinite(p.centerY) &&
+    typeof p.pixelsPerInch === 'number' && Number.isFinite(p.pixelsPerInch) && p.pixelsPerInch > 0 &&
+    (p.widthRatio === undefined || (typeof p.widthRatio === 'number' && p.widthRatio >= 0.5 && p.widthRatio <= 1.2)) &&
+    (p.hubRatio === undefined || (typeof p.hubRatio === 'number' && p.hubRatio > 0 && p.hubRatio < 0.4)) &&
+    (p.lipRatio === undefined || (typeof p.lipRatio === 'number' && p.lipRatio > 0 && p.lipRatio < 1));
+}
+
+function validWheels(w: unknown): boolean {
+  if (!isObject(w) || !Array.isArray(w.builds) || !uniqueIds(w.builds)) return false;
+  if (w.placardTireSize !== undefined && typeof w.placardTireSize !== 'string') return false;
+  if (!w.builds.every((b) => text(b.name) && text(b.tireSize) && date(b.createdAt))) return false;
+  const p = w.photo;
+  if (p === undefined) return true;
+  if (!isObject(p) || !text(p.uri) || typeof p.fittedTireSize !== 'string' || !date(p.createdAt)) return false;
+  const c = p.calibration;
+  return isObject(c) && placement(c) && (c.secondWheel === undefined || placement(c.secondWheel)) &&
+    [c.imageWidth, c.imageHeight].every(
+      (v) => typeof v === 'number' && Number.isFinite(v) && v > 0,
+    );
+}
+
+// Reject the entire restore on an invalid row. Silently dropping it would also
+// delete the user's good copy when they confirm a replacement.
+function readVehicle(raw: unknown, index: number): VehicleRecord {
+  const invalid = (field: string) => new Error(`Vehicle ${index + 1} has invalid ${field}.`);
+  if (!isObject(raw) || !text(raw.id)) throw invalid('ID');
+  const v = raw.vehicle;
+  if (!isObject(v) || !positive(v.year) || !text(v.make) || !text(v.model) ||
+      typeof v.trim !== 'string' || typeof v.engine !== 'string') throw invalid('vehicle details');
+  const vehicle = { ...v, year: v.year, make: v.make, model: v.model, trim: v.trim, engine: v.engine };
+  const rec = { ...newVehicleRecord({ vehicle }), ...raw, vehicle };
+  if (!mileage(raw.currentMileage) || !date(rec.createdAt) ||
+      (rec.mileageUpdatedAt !== null && !date(rec.mileageUpdatedAt))) throw invalid('mileage or dates');
+  if (!cadence(rec.mileageCadence) || !cadence(rec.maintenanceCadence) ||
+      !positive(rec.mileageCustomDays) || !positive(rec.maintenanceCustomDays) ||
+      rec.mileageCustomDays > 99999 || rec.maintenanceCustomDays > 99999 ||
+      !['synthetic-blend', 'full-synthetic'].includes(rec.oilType!)) throw invalid('settings');
+  if (!Array.isArray(rec.customItems) || !uniqueIds(rec.customItems) ||
+      !rec.customItems.every((item) => item.id.startsWith('custom-') && text(item.name) &&
+        positive(item.intervalMiles) && (item.intervalMonths === undefined || positive(item.intervalMonths)) &&
+        typeof item.icon === 'string' && typeof item.description === 'string')) throw invalid('custom items');
+  if (!isObject(rec.tasks)) throw invalid('tasks');
+  for (const [id, task] of Object.entries(rec.tasks)) {
+    if (!text(id) || !isObject(task) ||
+        (task.lastDoneMileage !== null && !mileage(task.lastDoneMileage)) ||
+        (task.lastDoneDate !== null && !date(task.lastDoneDate)) ||
+        !Array.isArray(task.history) || !task.history.every(
+          (h) => isObject(h) && mileage(h.mileage) && date(h.date),
+        )) throw invalid('service history');
+  }
+  if (rec.wheels !== undefined && !validWheels(rec.wheels)) throw invalid('tire data');
+  return rec;
+}
+
+export function readGarage(raw: string): AppData {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('The garage file is incomplete or unreadable.');
+  }
+  if (!isObject(parsed) || ![undefined, 1, SCHEMA_VERSION].includes(parsed.schemaVersion as number)) {
+    throw new Error('Unsupported garage format. Check for an app update.');
+  }
+  const reminderHour = parsed.reminderHour === undefined ? DEFAULT_DATA.reminderHour : parsed.reminderHour;
+  if (!mileage(reminderHour) || reminderHour > 23) throw new Error('Invalid reminder hour.');
+  if (Array.isArray(parsed.vehicles)) {
+    const vehicles = parsed.vehicles.map(readVehicle);
+    if (!uniqueIds(vehicles)) throw new Error('The backup contains duplicate vehicle IDs.');
+    return { ...parsed, vehicles, reminderHour, schemaVersion: SCHEMA_VERSION };
+  }
+  if (parsed.vehicles === undefined && parsed.onboarded === true && parsed.schemaVersion !== 2) {
+    const vehicle = readVehicle({
+      id: genId(),
+      vehicle: parsed.vehicle,
+      currentMileage: parsed.currentMileage === undefined ? 0 : parsed.currentMileage,
+      mileageUpdatedAt: parsed.mileageUpdatedAt ?? null,
+      tasks: parsed.tasks === undefined ? {} : parsed.tasks,
+    }, 0);
+    return { vehicles: [vehicle], reminderHour, schemaVersion: SCHEMA_VERSION };
+  }
+  throw new Error('No recognizable Maintenance Tracker garage was found.');
+}
+
 export function parseBackup(raw: string): AppData | null {
   try {
-    const parsed = JSON.parse(raw);
-    const looksLikeBackup =
-      Array.isArray(parsed?.vehicles) || (parsed?.vehicle && parsed?.onboarded);
-    if (!looksLikeBackup) return null;
-    const data = migrate(parsed);
-    // Drop entries too malformed to render rather than rejecting the file.
-    data.vehicles = data.vehicles.filter(
-      (v: any) => v && typeof v.id === 'string' && v.vehicle && typeof v.vehicle.make === 'string',
-    );
-    return data;
+    return readGarage(raw);
   } catch {
     return null;
   }
 }
 
 export async function loadData(): Promise<AppData> {
-  try {
-    const raw = await AsyncStorage.getItem(KEY);
-    if (!raw) return { ...DEFAULT_DATA };
-    return migrate(JSON.parse(raw));
-  } catch {
-    return { ...DEFAULT_DATA };
-  }
+  const raw = await AsyncStorage.getItem(KEY);
+  if (raw !== null) return readGarage(raw);
+  // Native AsyncStorage.getItem also returns null for a stored empty string.
+  if ((await AsyncStorage.getAllKeys()).includes(KEY)) throw new Error('Unreadable garage.');
+  return { ...DEFAULT_DATA };
 }
 
 export async function saveData(data: AppData): Promise<void> {

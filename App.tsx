@@ -1,14 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, BackHandler, Platform, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { AppData, MileageCadence, Vehicle, VehicleRecord } from './src/core/types';
-import {
-  DEFAULT_DATA,
-  loadData,
-  newVehicleRecord,
-  parseBackup,
-  saveData,
-} from './src/core/storage';
+import { newVehicleRecord, readGarage } from './src/core/storage';
+import { useGarage } from './src/core/useGarage';
+import { Button } from './src/components/ui';
 import {
   addCustomItem,
   completeTask,
@@ -51,10 +47,12 @@ function ensureHistoryEntry(): void {
 }
 
 export default function App() {
-  const [data, setData] = useState<AppData | null>(null);
+  const { data, dataRef, saved, commit, loadError, unsaved, retry } = useGarage();
+  const [reminderAttempt, retryReminders] = useState(0);
+  const [reminderError, setReminderError] = useState(false);
+  const [, refresh] = useState(0);
+  const pending = useRef<{ vehicleId: string; editMileage: boolean } | null>(null);
   const [nav, setNav] = useState<Nav>({ screen: 'home' });
-  const dataRef = useRef<AppData | null>(null);
-  dataRef.current = data;
   const navRef = useRef<Nav>(nav);
   navRef.current = nav;
 
@@ -103,51 +101,54 @@ export default function App() {
     setupWebViewport(); // web: fill the usable screen (dvh + safe-area support)
     registerServiceWorker(); // web/PWA: enables offline background reminders + push
     requestPersistentStorage(); // web: shield local data from storage eviction
-    loadData().then((d) => {
-      setData(d);
-      saveData(d); // persist any schema migration so old-shape data is upgraded
-      syncAllReminders(d); // native scheduled reminders
-      syncWebReminders(d); // web: refresh background snapshot (no-op if not granted)
-      // Cold start from a web notification tap (?vehicle=…&editMileage=1)
-      const tap = getInitialWebNav();
-      if (tap && d.vehicles.some((v) => v.id === tap.vehicleId)) {
+    pending.current = getInitialWebNav();
+    const open = (tap: { vehicleId: string; editMileage: boolean }) => {
+      if (!dataRef.current) pending.current = tap;
+      else if (dataRef.current.vehicles.some((v) => v.id === tap.vehicleId)) {
         go({ screen: 'vehicle', id: tap.vehicleId, editMileage: tap.editMileage, from: 'maintenance' });
       }
-    });
-  }, []);
+    };
+    const native = addNotificationResponseListener(({ vehicleId, kind }) =>
+      open({ vehicleId, editMileage: kind === 'mileage' }));
+    const web = addWebNotificationTapListener(open);
+    return () => { native(); web(); };
+  }, [dataRef, go]);
 
-  // Tapping a notification jumps to that vehicle (and, for mileage prompts,
-  // straight into the odometer editor).
   useEffect(() => {
-    return addNotificationResponseListener(({ vehicleId, kind }) => {
-      const exists = dataRef.current?.vehicles.some((v) => v.id === vehicleId);
-      if (exists)
-        go({ screen: 'vehicle', id: vehicleId, editMileage: kind === 'mileage', from: 'maintenance' });
-    });
-  }, []);
+    if (!data || !pending.current) return;
+    const tap = pending.current;
+    pending.current = null;
+    if (data.vehicles.some((v) => v.id === tap.vehicleId)) {
+      go({ screen: 'vehicle', id: tap.vehicleId, editMileage: tap.editMileage, from: 'maintenance' });
+    }
+  }, [data, go]);
 
-  // Same, for web notification taps arriving while the app is already open.
   useEffect(() => {
-    return addWebNotificationTapListener(({ vehicleId, editMileage }) => {
-      const exists = dataRef.current?.vehicles.some((v) => v.id === vehicleId);
-      if (exists) go({ screen: 'vehicle', id: vehicleId, editMileage, from: 'maintenance' });
+    if (!saved) return;
+    let active = true;
+    const sync = () => {
+      Promise.all([syncAllReminders(saved), syncWebReminders(saved)])
+        .then(() => { if (active) setReminderError(false); })
+        .catch(() => { if (active) setReminderError(true); });
+    };
+    sync();
+    const tick = () => refresh((n) => n + 1);
+    const resume = () => { tick(); sync(); };
+    const timer = setInterval(tick, 60_000);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') resume();
     });
-  }, []);
-
-  /** Persist + reschedule all reminders on every change. */
-  const commit = useCallback((next: AppData) => {
-    setData(next);
-    saveData(next);
-    syncAllReminders(next);
-    syncWebReminders(next);
-  }, []);
+    return () => { active = false; clearInterval(timer); sub.remove(); };
+  }, [saved, reminderAttempt]);
 
   const handleNotificationsEnabled = useCallback(() => {
-    if (dataRef.current) syncWebReminders(dataRef.current, { confirm: true });
-  }, []);
+    if (saved) syncWebReminders(saved, { confirm: true }).then(
+      () => setReminderError(false), () => setReminderError(true),
+    );
+  }, [saved]);
 
-  const handleSendTestReminder = useCallback(() => {
-    if (dataRef.current) sendTestReminder(dataRef.current);
+  const handleSendTestReminder = useCallback(async () => {
+    return dataRef.current ? sendTestReminder(dataRef.current) : false;
   }, []);
 
   const handleExportBackup = useCallback(() => {
@@ -157,11 +158,13 @@ export default function App() {
   const handleImportBackup = useCallback(async () => {
     const raw = await pickBackupFile();
     if (raw == null) return;
-    const imported = parseBackup(raw);
     const notify = (msg: string) =>
       Platform.OS === 'web' ? window.alert(msg) : Alert.alert('Import backup', msg);
-    if (!imported) {
-      notify("That file doesn't look like a Maintenance Tracker backup.");
+    let imported: AppData;
+    try {
+      imported = readGarage(raw);
+    } catch (error) {
+      notify(`${error instanceof Error ? error.message : 'Invalid backup.'} Your garage was left unchanged.`);
       return;
     }
     const current = dataRef.current;
@@ -171,7 +174,7 @@ export default function App() {
         ? ` This replaces the ${current.vehicles.length} vehicle${
             current.vehicles.length > 1 ? 's' : ''
           } currently in your garage.`
-        : '';
+        : loadError ? ' This replaces the unreadable garage on this device.' : '';
     const message = `Restore ${n} vehicle${n === 1 ? '' : 's'} from this backup?${replaceNote}`;
     const apply = () => {
       commit(imported);
@@ -185,7 +188,7 @@ export default function App() {
         { text: 'Restore', style: 'destructive', onPress: apply },
       ]);
     }
-  }, [commit]);
+  }, [commit, loadError]);
 
   const updateVehicle = useCallback(
     (id: string, fn: (rec: VehicleRecord) => VehicleRecord) => {
@@ -199,7 +202,18 @@ export default function App() {
   if (!data) {
     return (
       <View style={[styles.container, { justifyContent: 'center' }]}>
-        <ActivityIndicator color={colors.accent} size="large" />
+        {loadError ? (
+          <View style={{ padding: 24, gap: 16 }}>
+            <Text style={{ color: colors.text, fontSize: 22 }}>Couldn't open your garage</Text>
+            <Text style={{ color: colors.textDim }}>
+              Your saved data is untouched. Retry or restore a known good backup.
+            </Text>
+            <Button title="Retry" onPress={retry} />
+            {BACKUP_IMPORT_SUPPORTED && (
+              <Button title="Restore a backup" variant="ghost" onPress={handleImportBackup} />
+            )}
+          </View>
+        ) : <ActivityIndicator color={colors.accent} size="large" />}
       </View>
     );
   }
@@ -273,6 +287,7 @@ export default function App() {
       screen = (
         <FeatureBoundary name="Tires">
         <WheelsTab
+          key={nav.vehicleId ?? 'picker'}
           vehicles={data.vehicles}
           selectedId={nav.vehicleId}
           onSelectVehicle={(id) => go({ screen: 'wheels', vehicleId: id })}
@@ -316,6 +331,7 @@ export default function App() {
       }
       screen = (
         <Dashboard
+          key={rec.id}
           rec={rec}
           startEditingMileage={nav.editMileage}
           onCompleteTask={(itemId) =>
@@ -361,6 +377,15 @@ export default function App() {
           including pushed ones — tapping a tab from anywhere lands on that
           tab's root. */}
       <View style={styles.body}>{screen}</View>
+      {(unsaved || reminderError) && (
+        <View style={{ padding: 12, gap: 8, backgroundColor: colors.warnSoft }}>
+          <Text accessibilityRole="alert" style={{ color: colors.warn }}>
+            {unsaved ? 'Changes are unsaved. Keep the app open and retry.'
+              : 'Could not sync all reminders. Check your connection or notification settings.'}
+          </Text>
+          <Button title="Retry" size="compact" onPress={unsaved ? retry : () => retryReminders((n) => n + 1)} />
+        </View>
+      )}
       <TabBar active={tabOf(nav)} onSelect={goToTab} />
       <StatusBar style="light" />
     </View>

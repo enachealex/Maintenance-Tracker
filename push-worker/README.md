@@ -4,10 +4,11 @@ Sends Web Push reminders to subscribed devices for [Maintenance Tracker](../).
 
 ## Design
 
-Privacy-preserving: the push message carries **no vehicle data**. The Worker only
-stores an anonymous push subscription and acts as a scheduled "nudge". When a push
-arrives, the app's service worker reads the **on-device** due-list snapshot and
-renders the reminder — so personal data never reaches this server.
+The Worker stores a push subscription and a list of wake times and intervals.
+Each wake has a Unix timestamp in milliseconds (`from`) and an interval in
+days (`days`). The app keeps the vehicle names, identifiers, mileage, photos
+and service details on the device. The push contains only a message type.
+The browser's service worker checks its saved snapshot when the push arrives.
 
 - `POST /subscribe` — store a push subscription (idempotent, keyed by endpoint hash).
   When `ALLOWED_ORIGINS` is set in `wrangler.toml`, only requests from those
@@ -15,7 +16,16 @@ renders the reminder — so personal data never reaches this server.
 - `POST /unsubscribe` — remove a subscription (same origin rule)
 - `GET  /vapidPublicKey` — the public VAPID key
 - `POST /test` — send a push to all subscriptions now (requires `X-Admin-Token`)
-- Cron (`0 15 * * 1`, weekly) — nudge every subscribed device
+- Cron (`0 15 * * *`) checks each subscription daily at 15:00 UTC. The first
+  eligible tick on or after each start time anchors the interval. Older clients
+  without a wake list keep Monday delivery. An empty list schedules no pushes.
+
+## Local checks
+
+Run `npm ci` and `npm test` here with Node 22.18 or newer. Use
+`npx wrangler deploy --dry-run` to check packaging without deploying.
+The delivery tests use an in-memory store and simulated provider responses.
+Deploy the Worker separately from the web app for the new schedule to take effect.
 
 ## Deploy
 

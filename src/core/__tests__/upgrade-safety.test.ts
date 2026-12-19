@@ -192,12 +192,16 @@ describe('older installs still upgrade', () => {
     expect(rec.createdAt).toBe('2024-01-01T00:00:00.000Z');
   });
 
-  it('returns an empty garage rather than throwing on corrupt data', async () => {
-    await AsyncStorage.setItem(STORAGE_KEY, '{ not valid json');
-    const loaded = await loadData();
-    expect(loaded.vehicles).toEqual([]);
-    expect(loaded.schemaVersion).toBe(2);
-  });
+  it.each(['{ not valid json', '', '{}', '{"schemaVersion":99,"vehicles":[]}'])(
+    'leaves unreadable storage untouched (%s)', async (raw) => {
+      await AsyncStorage.setItem(STORAGE_KEY, raw);
+      const writes = jest.mocked(AsyncStorage.setItem).mock.calls.length;
+      await expect(loadData()).rejects.toThrow();
+      expect(AsyncStorage.setItem).toHaveBeenCalledTimes(writes);
+      expect(await AsyncStorage.getAllKeys()).toContain(STORAGE_KEY);
+      if (raw) expect(await AsyncStorage.getItem(STORAGE_KEY)).toBe(raw);
+    },
+  );
 
   it('starts empty on a fresh install', async () => {
     const loaded = await loadData();

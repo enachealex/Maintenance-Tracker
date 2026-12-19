@@ -3,9 +3,9 @@ main = "src/index.ts"
 compatibility_date = "2025-01-01"
 compatibility_flags = ["nodejs_compat"]
 
-# Weekly nudge: Mondays 15:00 UTC. The device fills in what's actually due.
+# Check each anonymous wake schedule at 15:00 UTC. Legacy subscriptions keep Mondays.
 [triggers]
-crons = ["0 15 * * 1"]
+crons = ["0 15 * * *"]
 
 [vars]
 VAPID_PUBLIC_KEY = "BJNHEZlKQGOtnb89u5D-FskKeqRumQmodbsR1Zn2pqRBYJRivwkm9wJe1Z5m8kBLCYpzgIN7FwAEyoyYxoK6cs4"

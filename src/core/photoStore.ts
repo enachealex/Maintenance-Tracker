@@ -39,9 +39,14 @@ export async function persistVehiclePhoto(vehicleId: string, sourceUri: string):
   return dest;
 }
 
-/** file:// URIs render directly; nothing to resolve on native. */
 export async function resolvePhotoUri(uri: string): Promise<string | null> {
-  return uri;
+  if (uri.startsWith('idb:') || uri.startsWith('blob:')) return null;
+  if (!uri.startsWith('file:')) return uri;
+  try {
+    return (await fs().getInfoAsync(uri)).exists ? uri : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Best-effort cleanup of a photo this store owns. */

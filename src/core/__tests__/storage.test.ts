@@ -37,6 +37,8 @@ describe('parseBackup', () => {
   it('fills new defaults into vehicles saved before those fields existed', () => {
     const old = { id: 'v1', vehicle, currentMileage: 10_000, tasks: {} };
     const parsed = parseBackup(JSON.stringify({ vehicles: [old], reminderHour: 9 }))!;
+    expect(parsed.vehicles[0].mileageCadence).toBe('monthly');
+    expect(parsed.vehicles[0].mileageCustomDays).toBe(30);
     expect(parsed.vehicles[0].oilType).toBe('synthetic-blend');
     expect(parsed.vehicles[0].maintenanceCadence).toBe('weekly');
     expect(parsed.vehicles[0].customItems).toEqual([]);
@@ -57,11 +59,25 @@ describe('parseBackup', () => {
     expect(parsed.reminderHour).toBe(8);
   });
 
-  it('drops malformed vehicle entries instead of rejecting the file', () => {
+  it('rejects the entire file if even one vehicle is malformed', () => {
     const good = newVehicleRecord({ vehicle });
     const raw = JSON.stringify({ vehicles: [good, null, { id: 42 }, { id: 'x' }], reminderHour: 9 });
-    const parsed = parseBackup(raw)!;
-    expect(parsed.vehicles).toHaveLength(1);
+    expect(parseBackup(raw)).toBeNull();
+  });
+
+  it.each([
+    { mileageCadence: 'sometimes' }, { mileageCustomDays: -1 }, { oilType: 'unknown' },
+    { tasks: { oil: { history: 'missing' } } }, { tasks: null }, { currentMileage: '100' },
+    { wheels: { builds: null } }, { customItems: [null] }, { mileageUpdatedAt: 'last year' },
+    { mileageUpdatedAt: '2026-02-30' }, { mileageCustomDays: Number.MAX_SAFE_INTEGER },
+  ])('rejects invalid fields %j', (fields) => {
+    expect(parseBackup(JSON.stringify({ vehicles: [{ ...newVehicleRecord({ vehicle }), ...fields }] }))).toBeNull();
+  });
+
+  it('rejects repeated IDs and backfills absent task maps', () => {
+    const car = { id: 'a', vehicle, currentMileage: 100 };
+    expect(parseBackup(JSON.stringify({ vehicles: [car, car] }))).toBeNull();
+    expect(parseBackup(JSON.stringify({ vehicles: [car] }))?.vehicles[0].tasks).toEqual({});
   });
 
   it('rejects non-backup JSON and non-JSON', () => {

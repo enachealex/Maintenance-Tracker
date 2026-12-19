@@ -3,17 +3,19 @@ name: Deploy web to GitHub Pages
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: deploy-web
+  group: deploy-web-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  checks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,7 +27,36 @@ jobs:
 
       - run: npm ci
 
+      - run: npm run typecheck
+      - run: npm test -- --runInBand
+      - run: node --check public/sw.js
+      - run: npm ci --prefix push-worker
+      - run: npx tsc --project push-worker/tsconfig.json
+      - run: npm test --prefix push-worker
+      - run: npx wrangler deploy --dry-run
+        working-directory: push-worker
+        env:
+          WRANGLER_SEND_METRICS: 'false'
       - run: npx expo export --platform web
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          name: web
+          path: dist/
+          retention-days: 1
+
+  deploy:
+    needs: checks
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: dist
 
       # PWA manifest link + theme color (expo export doesn't emit these),
       # SPA fallback, custom domain, and keep Jekyll away from _expo/

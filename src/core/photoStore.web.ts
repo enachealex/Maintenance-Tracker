@@ -42,7 +42,7 @@ function idbPut(db: IDBDatabase, key: string, value: Blob): Promise<void> {
     const tx = db.transaction(STORE, 'readwrite');
     tx.objectStore(STORE).put(value, key);
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.onabort = tx.onerror = () => reject(tx.error);
   });
 }
 
@@ -65,8 +65,9 @@ function idbDelete(db: IDBDatabase, key: string): Promise<void> {
 
 /** Cap the long edge; return the original blob untouched on any failure. */
 async function downscale(blob: Blob): Promise<Blob> {
+  let bitmap: ImageBitmap | undefined;
   try {
-    const bitmap = await createImageBitmap(blob);
+    bitmap = await createImageBitmap(blob);
     const k = MAX_EDGE_PX / Math.max(bitmap.width, bitmap.height);
     if (k >= 1) return blob;
     const canvas = document.createElement('canvas');
@@ -82,6 +83,8 @@ async function downscale(blob: Blob): Promise<Blob> {
     return out ?? blob;
   } catch {
     return blob;
+  } finally {
+    bitmap?.close();
   }
 }
 
@@ -92,15 +95,13 @@ export async function persistVehiclePhoto(vehicleId: string, sourceUri: string):
   const blob = await (await fetch(sourceUri)).blob();
   const small = await downscale(blob);
   const db = await openDb();
-  await idbPut(db, vehicleId, small);
-  const key = PREFIX + vehicleId;
-  // Overwrote the bytes — drop any object URL still pointing at the old ones.
-  const stale = urlCache.get(key);
-  if (stale) {
-    URL.revokeObjectURL(stale);
-    urlCache.delete(key);
+  const id = vehicleId + '-' + Date.now();
+  try {
+    await idbPut(db, id, small);
+    return PREFIX + id;
+  } finally {
+    db.close();
   }
-  return key;
 }
 
 /**
@@ -110,12 +111,13 @@ export async function persistVehiclePhoto(vehicleId: string, sourceUri: string):
  * caller should treat that photo as gone.
  */
 export async function resolvePhotoUri(uri: string): Promise<string | null> {
-  if (!isStoredPhotoUri(uri)) return uri;
+  if (!isStoredPhotoUri(uri)) return uri.startsWith('file:') ? null : uri;
   const cached = urlCache.get(uri);
   if (cached) return cached;
   try {
     const db = await openDb();
     const blob = await idbGet(db, uri.slice(PREFIX.length));
+    db.close();
     if (!blob) return null;
     const objectUrl = URL.createObjectURL(blob);
     urlCache.set(uri, objectUrl);
@@ -130,6 +132,7 @@ export async function deleteVehiclePhoto(uri: string): Promise<void> {
   try {
     const db = await openDb();
     await idbDelete(db, uri.slice(PREFIX.length));
+    db.close();
   } catch {
     /* best-effort */
   }

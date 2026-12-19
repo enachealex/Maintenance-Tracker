@@ -1,20 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as ImagePicker from 'expo-image-picker';
-import {
-  GestureResponderEvent,
-  Image,
-  LayoutChangeEvent,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { Button, Card, Screen } from '../../components/ui';
+import { GestureResponderEvent, Image, Platform, Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { Button, Screen } from '../../components/ui';
 import { colors, spacing } from '../../theme';
-import { detectWheels, geometryOf, parseTireSize, pixelsPerInch } from '../../core/fitment';
-import { VehiclePhoto, WheelCalibration } from '../../core/types';
+import { detectWheels, parseTireSize } from '../../core/fitment';
+import { placements, rimFraction } from '../../core/fitment/remap';
+import { VehiclePhoto } from '../../core/types';
 import TireSizeInput from './TireSizeInput';
 import { readImagePixels } from './pixels';
+import { isUsableSize } from './logic';
+import { adjustGuide, calibrationCrop, detectedGuide, dragPatch, Guide, GuideDrag, placement, Point, separated, startDrag, toGuide } from './calibration';
 
 interface PickedPhoto {
   uri: string;
@@ -22,420 +17,272 @@ interface PickedPhoto {
   height: number;
 }
 
-type Point = { x: number; y: number };
-
-/** A detected wheel, in the source image's natural pixel space. */
-type AutoCircle = { x: number; y: number; r: number };
-
-/**
- * Photo capture and calibration.
- *
- * Calibration is two taps — centre of the wheel, then the outer edge of the
- * tire — rather than a drag. Taps need no gesture library, behave identically
- * on native and react-native-web, and are more precise than dragging a handle
- * on a phone-sized image.
- *
- * The size asked for is the one **fitted right now**, not the factory size.
- * Scale is measured against the wheel actually in the photo, so on a modified
- * car the factory number would silently miscalibrate every render.
- */
-export default function CalibrateScreen({
-  initialFittedSize,
-  onDone,
-  onCancel,
-}: {
+export default function CalibrateScreen({ initialFittedSize, existing, onDone, onCancel }: {
   initialFittedSize: string;
-  onDone: (photo: VehiclePhoto) => void;
+  existing?: { photo: VehiclePhoto; url: string };
+  onDone: (photo: VehiclePhoto) => Promise<void>;
   onCancel: () => void;
 }) {
-  const [photo, setPhoto] = useState<PickedPhoto | null>(null);
+  const original = existing?.photo;
+  const [photo, setPhoto] = useState<PickedPhoto | null>(() => existing ? {
+    uri: existing.url, width: existing.photo.calibration.imageWidth, height: existing.photo.calibration.imageHeight,
+  } : null);
+  const [guides, setGuides] = useState<Guide[]>(() => {
+    const fitted = parseTireSize(initialFittedSize);
+    return original && fitted && isUsableSize(initialFittedSize)
+      ? placements(original.calibration).map((p) => toGuide(p, fitted)) : [];
+  });
+  const [focus, setFocus] = useState<Guide>();
+  const [active, setActive] = useState(0);
   const [fittedSize, setFittedSize] = useState(initialFittedSize);
-  const [center, setCenter] = useState<Point | null>(null);
-  const [edge, setEdge] = useState<Point | null>(null);
-  /** Which point the loupe magnifies and the nudge arrows move. */
-  const [active, setActive] = useState<'center' | 'edge'>('center');
-  const [displayWidth, setDisplayWidth] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [width, setWidth] = useState(0);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [analysis, setAnalysis] = useState('');
   const [detecting, setDetecting] = useState(false);
-  const [autoCircle, setAutoCircle] = useState<AutoCircle | null>(null);
-  const [autoDetected, setAutoDetected] = useState(false);
-  const frameRef = useRef<React.ComponentRef<typeof View>>(null);
+  const generation = useRef(0);
+  const drag = useRef<GuideDrag | null>(null);
+  useEffect(() => () => { generation.current++; }, []);
 
   const size = parseTireSize(fittedSize);
+  const guide = guides[active];
+  const crop = calibrationCrop(photo ?? { width: 1, height: 1 }, focus);
+  const k = width ? width / crop.width : 1;
+  const lip = size ? rimFraction(size) : 0.72;
+  const valid = !!photo && !!size && isUsableSize(fittedSize) && guides.length > 0 &&
+    guides.every((g) => g.r * width / photo.width >= 6) && !!guide && separated(guides);
 
-  /** Look for a wheel so most users never place the circle by hand. */
-  const autoDetect = async (uri: string) => {
+  const detect = async (picked: PickedPhoto, version: number) => {
     setDetecting(true);
-    setAutoCircle(null);
-    setAutoDetected(false);
+    setAnalysis('');
+    const fallback = 'Couldn’t separate the rim and tire. Check the guides or place them manually.';
     try {
-      const pixels = await readImagePixels(uri, 480);
-      const hit = pixels ? detectWheels(pixels)[0] : undefined;
-      if (pixels && hit) {
-        const k = pixels.naturalWidth / pixels.width;
-        setAutoCircle({ x: hit.x * k, y: hit.y * k, r: hit.r * k });
-        // The natural size is authoritative; pickers sometimes omit theirs.
-        setPhoto((p) =>
-          p && p.uri === uri && !(p.width > 0)
-            ? { ...p, width: pixels.naturalWidth, height: pixels.naturalHeight }
-            : p,
-        );
-      }
-    } catch {
-      // Detection is best-effort; the two-tap flow needs nothing from it.
-    } finally {
-      setDetecting(false);
-    }
-  };
-
-  // Place the detected circle once the frame has laid out — detection works
-  // in image pixels, the markers live in display pixels.
-  useEffect(() => {
-    if (!autoCircle || !photo || center || displayWidth <= 0 || !(photo.width > 0)) return;
-    const k = displayWidth / photo.width;
-    setCenter({ x: autoCircle.x * k, y: autoCircle.y * k });
-    setEdge({ x: (autoCircle.x + autoCircle.r) * k, y: autoCircle.y * k });
-    setActive('center');
-    setAutoDetected(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoCircle, displayWidth, photo?.width]);
-
-  const pick = async (fromCamera: boolean) => {
-    setError(null);
-    try {
-      const permission = fromCamera
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) {
-        setError(
-          fromCamera
-            ? 'Camera access is needed to take the photo.'
-            : 'Photo access is needed to pick an image.',
-        );
+      const px = await readImagePixels(picked.uri, 480);
+      if (version !== generation.current) return;
+      const hits = px ? detectWheels(px, size && isUsableSize(fittedSize) ? lip : undefined) : [];
+      if (!px || !hits.length) {
+        setAnalysis(fallback);
         return;
       }
-      const result = fromCamera
-        ? await ImagePicker.launchCameraAsync({ quality: 0.9 })
-        : await ImagePicker.launchImageLibraryAsync({ quality: 0.9 });
-      if (result.canceled || !result.assets?.length) return;
-      const asset = result.assets[0];
-      setPhoto({ uri: asset.uri, width: asset.width ?? 0, height: asset.height ?? 0 });
-      setCenter(null);
-      setEdge(null);
-      autoDetect(asset.uri);
+      setGuides(hits.map((hit) => detectedGuide(hit, picked.width / px.width, picked.height / px.height)));
+      setActive(0);
+      setFocus(undefined);
+      setAnalysis(hits.length === 2 ? 'Two wheels detected. Check both rings.' : 'One wheel detected. Check the rings.');
     } catch {
-      setError("Couldn't open the picker. Try again.");
+      if (version === generation.current) setAnalysis(fallback);
+    } finally {
+      if (version === generation.current) setDetecting(false);
     }
   };
 
-  /**
-   * Tap position in frame coordinates, via pageX/pageY minus the frame's
-   * window offset. locationX/locationY would be simpler, but react-native-web
-   * leaves them undefined for mouse events, which silently turned every
-   * calibration point into NaN on web. pageX/pageY exist on both platforms.
-   */
-  const onTap = (e: GestureResponderEvent) => {
-    // Mouse events carry pageX directly; touch events carry it on the touch.
-    const ne = e.nativeEvent as GestureResponderEvent['nativeEvent'] & {
-      changedTouches?: Array<{ pageX: number; pageY: number }>;
-    };
-    const pageX = ne.pageX ?? ne.changedTouches?.[0]?.pageX;
-    const pageY = ne.pageY ?? ne.changedTouches?.[0]?.pageY;
-    if (pageX == null || pageY == null || !Number.isFinite(pageX + pageY)) return;
-    frameRef.current?.measureInWindow((fx, fy) => {
-      const p = { x: pageX - fx, y: pageY - fy };
-      // The first tap overrides an auto-detected circle by design — a human
-      // correcting the machine must always win.
-      setAutoDetected(false);
-      setAutoCircle(null);
-      if (!center || edge) {
-        setCenter(p);
-        setEdge(null);
-        setActive('center');
-      } else {
-        setEdge(p);
-        setActive('edge');
+  const pick = async (camera: boolean) => {
+    setError('');
+    try {
+      // Keep the browser picker in the original tap event.
+      if (camera && Platform.OS !== 'web' && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
+        setError('Allow camera access or choose an existing photo.');
+        return;
       }
+      const result = camera
+        ? await ImagePicker.launchCameraAsync({ quality: 0.95 })
+        : await ImagePicker.launchImageLibraryAsync({ quality: 0.95 });
+      if (result.canceled || !result.assets.length) return;
+      const asset = result.assets[0];
+      const dimensions = asset.width && asset.height ? asset : await Image.getSize(asset.uri);
+      const picked = { uri: asset.uri, width: dimensions.width, height: dimensions.height };
+      setFocus(undefined);
+      setPhoto(picked);
+      setGuides([]);
+      setActive(0);
+      void detect(picked, ++generation.current);
+    } catch {
+      setError('Could not read the photo. Try another image.');
+    }
+  };
+
+  // Store all points in image coordinates. A rotation, browser toolbar or
+  // keyboard resize only changes the display scale, never the saved measurement.
+  const change = (g: Guide, patch: Partial<Guide>, index = active) => {
+    if (!photo) return;
+    generation.current++;
+    setAnalysis('');
+    setDetecting(false);
+    const next = adjustGuide(g, patch, photo.width, photo.height);
+    setGuides((list) => {
+      const copy = [...list];
+      copy[index] = next;
+      return copy;
     });
   };
-
-  /** Fine-tune the active point — a fingertip is ~3-4 image pixels wide. */
-  const nudge = (dx: number, dy: number) => {
-    const move = (p: Point | null) => (p ? { x: p.x + dx, y: p.y + dy } : p);
-    if (active === 'edge' && edge) setEdge(move(edge));
-    else if (center) setCenter(move(center));
+  const point = (event: GestureResponderEvent): Point | null => {
+    const e = event.nativeEvent;
+    let x = e.locationX / k, y = e.locationY / k;
+    if (Platform.OS === 'web') {
+      const frame = (event.currentTarget as unknown as HTMLElement).getBoundingClientRect();
+      const touch = e.touches?.[0] ?? e.changedTouches?.[0] ?? e;
+      x = (touch.pageX - window.scrollX - frame.left) * crop.width / frame.width;
+      y = (touch.pageY - window.scrollY - frame.top) * crop.height / frame.height;
+    }
+    return Number.isFinite(x + y) ? { x: crop.left + x, y: crop.top + y } : null;
+  };
+  const begin = (event: GestureResponderEvent) => {
+    const p = point(event);
+    if (!p) return;
+    const gesture = startDrag(guides, active, p);
+    drag.current = gesture;
+    setActive(gesture.index);
+    change(gesture.guide, dragPatch(gesture, p), gesture.index);
+  };
+  const move = (event: GestureResponderEvent) => {
+    const p = point(event);
+    const gesture = drag.current;
+    if (!p || !gesture) return;
+    change(gesture.guide, dragPatch(gesture, p), gesture.index);
   };
 
-  const onFrameLayout = (e: LayoutChangeEvent) => setDisplayWidth(e.nativeEvent.layout.width);
-
-  const radiusPx =
-    center && edge ? Math.hypot(edge.x - center.x, edge.y - center.y) : 0;
-  const activePoint = active === 'edge' ? edge : center;
-
-  const save = () => {
-    if (!photo || !center || !size || radiusPx <= 0 || displayWidth <= 0) return;
-    // Measurements are taken in display pixels; store them against the real
-    // image so the render can re-scale to whatever width it is given.
-    const toImage = photo.width > 0 ? photo.width / displayWidth : 1;
-    const scale = pixelsPerInch(radiusPx * 2 * toImage, geometryOf(size));
-    if (scale <= 0) return;
-    const calibration: WheelCalibration = {
-      pixelsPerInch: scale,
-      centerX: center.x * toImage,
-      centerY: center.y * toImage,
-      imageWidth: photo.width || displayWidth,
-      imageHeight: photo.height || displayWidth * 0.75,
-    };
-    onDone({
-      uri: photo.uri,
-      calibration,
-      fittedTireSize: fittedSize.trim(),
-      createdAt: new Date().toISOString(),
-    });
+  const save = async () => {
+    if (!photo || !size || !valid || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await onDone({
+        uri: existing && photo.uri === existing.url ? existing.photo.uri : photo.uri,
+        fittedTireSize: fittedSize.trim(), createdAt: new Date().toISOString(),
+        calibration: {
+          ...placement(guides[0], size), imageWidth: photo.width, imageHeight: photo.height,
+          ...(guides[1] && { secondWheel: placement(guides[1], size) }),
+        },
+      });
+    } catch {
+      setBusy(false);
+      setError('Could not save this photo. Free some device storage and retry.');
+    }
   };
-
-  const ready = !!photo && !!center && !!edge && !!size && radiusPx > 0;
-  const displayHeight =
-    photo && photo.width > 0 ? (displayWidth * photo.height) / photo.width : displayWidth * 0.75;
 
   return (
-    <Screen>
-      <Text style={styles.h1}>Set up your photo</Text>
-      <Text style={styles.sub}>
-        Take or pick a photo from the side of your car, square-on rather than at an angle.
-      </Text>
-
+    <Screen topPadding={48}>
+      <Text style={styles.title}>Align the wheels</Text>
+      <Text style={styles.hint}>Use a side view with the whole tire visible. A level photo works best.</Text>
       <View style={styles.row}>
-        <View style={{ flex: 1 }}>
-          <Button title="📷 Take photo" onPress={() => pick(true)} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Button title="🖼️ Choose photo" variant="ghost" onPress={() => pick(false)} />
-        </View>
+        <Button size="compact" title="Choose photo" onPress={() => pick(false)} disabled={busy} />
+        <Button size="compact" title="Camera" variant="ghost" onPress={() => pick(true)} disabled={busy} />
+        {photo && <Button size="compact" title={detecting ? 'Scanning…' : 'Auto-detect'} variant="ghost"
+          disabled={busy || detecting} onPress={() => detect(photo, ++generation.current)} />}
       </View>
-
-      {error && <Text style={styles.error}>{error}</Text>}
-
-      {photo && (
-        <>
-          <Card style={styles.stepCard}>
-            <Text style={styles.stepTitle}>
-              {detecting && !center
-                ? 'Looking for the wheels…'
-                : !center
-                  ? 'Step 1 — tap the centre of a wheel'
-                  : !edge
-                    ? 'Step 2 — tap the outer edge of the tire'
-                    : autoDetected
-                      ? 'Found a wheel automatically'
-                      : 'Circle set — fine-tune below, or tap the photo to start over'}
-            </Text>
-            <Text style={styles.stepBody}>
-              {detecting && !center
-                ? 'Checking the photo for a wheel to measure — or tap one to place the circle yourself.'
-                : !center
-                  ? 'Pick one wheel and tap its middle, on the hub.'
-                  : !edge
-                    ? 'Tap where the tread meets the road or the fender — the outside of the rubber, not the metal.'
-                    : autoDetected
-                      ? 'Check the circle hugs the tire. Fine-tune below, or tap the photo to redo it by hand.'
-                      : 'The arrows move the selected point a couple of pixels at a time.'}
-            </Text>
-          </Card>
-
-          <Pressable
-            ref={frameRef}
-            onPress={onTap}
-            onLayout={onFrameLayout}
-            style={styles.frame}
-            testID="calibrate-frame"
-            accessibilityLabel="Car photo. Tap the centre of a wheel, then the outer edge of its tire, to set the scale."
-          >
-            <Image
-              source={{ uri: photo.uri }}
-              style={{ width: '100%', height: displayHeight }}
-              resizeMode="cover"
-            />
-            {center && (
-              <View style={[styles.crosshair, { left: center.x - 6, top: center.y - 6 }]} />
-            )}
-            {center && edge && (
-              <View
-                style={[
-                  styles.ring,
-                  {
-                    left: center.x - radiusPx,
-                    top: center.y - radiusPx,
-                    width: radiusPx * 2,
-                    height: radiusPx * 2,
-                    borderRadius: radiusPx,
-                  },
-                ]}
-              />
-            )}
-          </Pressable>
-
-          {activePoint && (
-            <View style={styles.fineTune}>
-              {/* Loupe: the photo at 3×, centred on the point being adjusted. */}
-              <View style={styles.loupe}>
-                <Image
-                  source={{ uri: photo.uri }}
-                  style={{
-                    width: displayWidth * 3,
-                    height: displayHeight * 3,
-                    marginLeft: -(activePoint.x * 3 - LOUPE / 2),
-                    marginTop: -(activePoint.y * 3 - LOUPE / 2),
-                  }}
-                  resizeMode="cover"
-                />
-                <View style={styles.loupeHairV} />
-                <View style={styles.loupeHairH} />
-              </View>
-
-              <View style={styles.nudgeBlock}>
-                <Text style={styles.nudgeTitle}>
-                  Fine-tune the {active === 'edge' ? 'tire edge' : 'wheel centre'}
-                </Text>
-                <View style={styles.nudgeRow}>
-                  <NudgeBtn label="◀" a11y="Nudge left" onPress={() => nudge(-2, 0)} />
-                  <View style={styles.nudgeCol}>
-                    <NudgeBtn label="▲" a11y="Nudge up" onPress={() => nudge(0, -2)} />
-                    <NudgeBtn label="▼" a11y="Nudge down" onPress={() => nudge(0, 2)} />
-                  </View>
-                  <NudgeBtn label="▶" a11y="Nudge right" onPress={() => nudge(2, 0)} />
-                </View>
-                {center && edge && (
-                  <Pressable onPress={() => setActive(active === 'edge' ? 'center' : 'edge')}>
-                    <Text style={styles.swapPoint}>
-                      Switch to {active === 'edge' ? 'wheel centre' : 'tire edge'}
-                    </Text>
-                  </Pressable>
-                )}
-              </View>
-            </View>
-          )}
-
-          <TireSizeInput
-            label="Tire size fitted right now"
-            value={fittedSize}
-            onChangeText={setFittedSize}
-            hint="Read it off the tire sidewall. If the car is on aftermarket wheels this won't match the door sticker — the fitted size is the one that matters here."
-          />
-
-          {center && edge && (
-            <Button
-              title="Redo the circle"
-              variant="ghost"
-              onPress={() => {
-                setCenter(null);
-                setEdge(null);
-                setActive('center');
-                setAutoDetected(false);
-                setAutoCircle(null);
-              }}
-            />
-          )}
-        </>
-      )}
-
-      <View style={styles.actions}>
-        <Button title="Save photo" onPress={save} disabled={!ready} />
-        <Button title="Cancel" variant="ghost" onPress={onCancel} />
+      {photo && <>
+        <View style={styles.row}>
+          {[0, 1].map((i) => (
+            <Button key={i} size="compact" variant={i === active ? 'primary' : 'ghost'}
+              title={i === 1 && !guides[i] ? '+ Wheel 2' : 'Wheel ' + (i + 1)}
+              disabled={!guides[0]?.r && i === 1} onPress={() => { setFocus(undefined); setActive(i); }} />
+          ))}
+          {guide && <Pressable accessibilityRole="button" onPress={() => {
+            setFocus(undefined);
+            generation.current++;
+            setDetecting(false);
+            setAnalysis('');
+            setGuides(guides.filter((_, i) => i !== active));
+            setActive(0);
+          }}><Text style={{ color: colors.warn }}>Remove</Text></Pressable>}
+        </View>
+        <Text style={styles.hint}>{detecting ? 'Looking for hubs, rims and tires…' : !guide ? 'Tap the centre of the hub.'
+          : !guide.r ? 'Tap the outside edge of the tire.'
+          : 'Drag either hub to move it or its outer ring to resize.'}</Text>
+        <View testID="calibrate-frame" accessibilityLabel="Tap the hub, then the outer tire edge"
+          onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+          onStartShouldSetResponder={() => true} onResponderGrant={begin}
+          onResponderMove={move} onResponderRelease={() => { drag.current = null; }}
+          onResponderTerminate={() => { drag.current = null; }}
+          style={[styles.frame, { aspectRatio: crop.width / crop.height },
+            Platform.OS === 'web' && { touchAction: 'none' } as ViewStyle]}>
+          <Image pointerEvents="none" resizeMode="stretch" style={{
+            position: 'absolute', left: percent(-crop.left, crop.width), top: percent(-crop.top, crop.height),
+            width: percent(photo.width, crop.width), height: percent(photo.height, crop.height),
+          }}
+            source={{ uri: photo.uri }} onError={() => setError('Image unavailable. Choose a new photo.')} />
+          {guides.map((g, i) => {
+            const color = i === active ? '#62F5D1' : '#FFF';
+            const cx = g.x - crop.left, cy = g.y - crop.top;
+            return <View key={i} pointerEvents="none" style={StyleSheet.absoluteFill}>
+              {[1, g.lip ?? lip, ...(g.hub ? [g.hub] : [])].map((part, index) => {
+                const ry = g.r * part, rx = ry * g.width;
+                return <View key={index} style={{
+                  position: 'absolute', left: percent(cx - rx, crop.width), top: percent(cy - ry, crop.height),
+                  width: percent(2 * rx, crop.width), height: percent(2 * ry, crop.height),
+                  borderRadius: '50%', borderColor: i !== active ? '#FFF' : index === 1 ? '#FFBC55' : index === 2 ? '#FFF' : color,
+                  borderWidth: index ? 1 : 2,
+                }} />;
+              })}
+              <View style={[styles.dot, { backgroundColor: color, left: percent(cx, crop.width), top: percent(cy, crop.height) }]} />
+              {i === active && g.r > 0 && <View style={[styles.dot, { backgroundColor: color,
+                left: percent(cx + g.r * g.width, crop.width), top: percent(cy, crop.height) }]} />}
+            </View>;
+          })}
+        </View>
+        {!!analysis && <Text accessibilityLiveRegion="polite" style={styles.hint}>{analysis}</Text>}
+        {guide && <>
+          {!!guide.r && <View style={styles.row}>
+            <Text style={{ color: '#62F5D1' }}>◯ Tire</Text>
+            <Text style={{ color: '#FFBC55' }}>◯ Rim</Text>
+            <Text style={{ color: colors.text }}>{guide.hub ? '⊙ Hub cap' : '⊙ Hub center'}</Text>
+          </View>}
+          <View style={styles.row}>
+            {([['←', -1, 0], ['↑', 0, -1], ['↓', 0, 1], ['→', 1, 0]] as const).map(([title, x, y]) =>
+              <Button key={title} size="compact" variant="ghost" title={title} onPress={() =>
+                change(guide, { x: guide.x + x / k, y: guide.y + y / k })} />)}
+            {(!!guide.r || !!focus) && <Button size="compact" variant="ghost"
+              title={focus ? 'Full photo' : 'Zoom in'} onPress={() => setFocus(focus ? undefined : guide)} />}
+          </View>
+          {guide.r > 0 && <>
+            <Adjustment name="Outer tire" value={Math.round(guide.r * 2) + ' px'}
+              adjust={(d) => change(guide, { r: guide.r + d / k })} />
+            <Adjustment name="Metal rim" value={Math.round(2 * guide.r * (guide.lip ?? lip)) + ' px'}
+              adjust={(d) => change(guide, { lip: (guide.lip ?? lip) + d * 0.01 })} />
+            <Adjustment name="Photo angle" value={Math.round(guide.width * 100) + '%'}
+              adjust={(d) => change(guide, { width: guide.width + d * 0.01 })} />
+            <Text style={styles.hint}>Fit the inner ring to the metal lip. Narrow both rings for a slightly angled photo.</Text>
+          </>}
+        </>}
+        {guide?.r > 0 && guide.r * width / photo.width < 6 &&
+          <Text style={styles.error}>Increase the outer tire size to match the tread or use a closer photo.</Text>}
+        {!separated(guides) && <Text style={styles.error}>Move the wheels apart or remove the extra circle.</Text>}
+        <TireSizeInput label="Tire size in this photo" value={fittedSize} onChangeText={setFittedSize}
+          hint="Use the size printed on the current tire." />
+      </>}
+      {!!error && <Text style={styles.error}>{error}</Text>}
+      <View style={{ gap: 10 }}>
+        <Button title={busy ? 'Saving…' : 'Save alignment'} onPress={save} disabled={!valid || busy || detecting} />
+        <Button title="Cancel" variant="ghost" onPress={onCancel} disabled={busy} />
       </View>
-      <View style={{ height: spacing.xl }} />
     </Screen>
   );
 }
 
-const LOUPE = 120;
+function percent(value: number, total: number): `${number}%` {
+  return `${100 * value / total}%`;
+}
 
-function NudgeBtn({ label, a11y, onPress }: { label: string; a11y: string; onPress: () => void }) {
+function Adjustment({ name, value, adjust }: { name: string; value: string; adjust: (step: number) => void }) {
   return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={a11y}
-      style={({ pressed }) => [styles.nudgeBtn, pressed && { opacity: 0.5 }]}
-    >
-      <Text style={styles.nudgeBtnText}>{label}</Text>
-    </Pressable>
+    <View style={styles.row}>
+      <Text style={{ color: colors.text, flex: 1 }}>{name}</Text>
+      <Text style={{ color: colors.textDim }}>{value}</Text>
+      {[-1, 1].map((d) => (
+        <Pressable key={d} accessibilityRole="button" accessibilityLabel={(d < 0 ? 'Decrease ' : 'Increase ') + name}
+          onPress={() => adjust(d)} style={styles.step}>
+          <Text style={{ color: colors.text, fontSize: 20 }}>{d < 0 ? '−' : '+'}</Text>
+        </Pressable>
+      ))}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  h1: { color: colors.text, fontSize: 26, fontWeight: '800', marginBottom: spacing.xs },
-  sub: { color: colors.textDim, fontSize: 15, marginBottom: spacing.lg },
-  row: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md },
-  error: { color: colors.danger, fontSize: 13, marginBottom: spacing.md },
-  stepCard: { marginBottom: spacing.md, gap: spacing.xs },
-  stepTitle: { color: colors.text, fontSize: 15, fontWeight: '800' },
-  stepBody: { color: colors.textDim, fontSize: 13, lineHeight: 18 },
-  frame: {
-    borderRadius: 12,
-    overflow: 'hidden',
-    backgroundColor: colors.inputBg,
-    marginBottom: spacing.md,
-  },
-  crosshair: {
-    position: 'absolute',
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    borderWidth: 2,
-    borderColor: colors.accent,
-    backgroundColor: 'rgba(76,141,255,0.35)',
-  },
-  ring: {
-    position: 'absolute',
-    borderWidth: 2,
-    borderColor: colors.accent,
-    backgroundColor: 'rgba(76,141,255,0.12)',
-  },
-  actions: { gap: spacing.sm, marginTop: spacing.md },
-  fineTune: {
-    flexDirection: 'row',
-    gap: spacing.md,
-    marginBottom: spacing.md,
-    alignItems: 'center',
-  },
-  loupe: {
-    width: LOUPE,
-    height: LOUPE,
-    borderRadius: LOUPE / 2,
-    overflow: 'hidden',
-    borderWidth: 2,
-    borderColor: colors.accent,
-    backgroundColor: colors.inputBg,
-  },
-  loupeHairV: {
-    position: 'absolute',
-    left: LOUPE / 2 - 1,
-    top: 0,
-    width: 2,
-    height: LOUPE,
-    backgroundColor: 'rgba(76,141,255,0.55)',
-  },
-  loupeHairH: {
-    position: 'absolute',
-    top: LOUPE / 2 - 1,
-    left: 0,
-    height: 2,
-    width: LOUPE,
-    backgroundColor: 'rgba(76,141,255,0.55)',
-  },
-  nudgeBlock: { flex: 1, alignItems: 'center', gap: spacing.sm },
-  nudgeTitle: { color: colors.textDim, fontSize: 12, fontWeight: '700', textAlign: 'center' },
-  nudgeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  nudgeCol: { gap: spacing.sm },
-  nudgeBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: colors.accentSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  nudgeBtnText: { color: colors.accent, fontSize: 16, fontWeight: '800' },
-  swapPoint: { color: colors.accent, fontSize: 13, fontWeight: '700' },
+  title: { color: colors.text, fontSize: 24, fontWeight: '800', marginBottom: 6 },
+  hint: { color: colors.textDim, fontSize: 14, lineHeight: 20, marginBottom: 12 },
+  row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm, marginBottom: 10 },
+  error: { color: colors.danger, marginBottom: 12 },
+  frame: { width: '100%', borderRadius: 12, overflow: 'hidden', backgroundColor: colors.inputBg, marginBottom: 10 },
+  dot: { position: 'absolute', marginLeft: -6, marginTop: -6, width: 12, height: 12, borderWidth: 2, borderColor: colors.bg, borderRadius: 6 },
+  step: { width: 44, height: 42, borderRadius: 10, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
 });

@@ -33,4 +33,4 @@ export type { WheelLayout, CalibrationReference, CompositeLayers } from './rende
 export { compareFitment, worstLevel, THRESHOLDS } from './compare';
 export type { CompareInput } from './compare';
 export { detectWheels, refineCircle, circleScore, extractTireSizeFromText } from './detect';
-export type { DetectedCircle, ImageDataLike } from './detect';
+export type { DetectedCircle, DetectedWheel, ImageDataLike } from './detect';

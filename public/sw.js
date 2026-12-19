@@ -79,7 +79,7 @@ async function shellNetworkFirst(req) {
   const cache = await caches.open(SHELL_CACHE);
   try {
     const res = await fetch(req);
-    if (res.ok) cache.put('/', res.clone());
+    if (res.ok) await cache.put('/', res.clone()).catch(() => {});
     return res;
   } catch (_) {
     const cached = await cache.match('/');
@@ -100,7 +100,7 @@ async function cacheFirst(req) {
   const cached = await cache.match(req);
   if (cached) return cached;
   const res = await fetch(req);
-  if (res.ok) cache.put(req, res.clone());
+  if (res.ok) await cache.put(req, res.clone()).catch(() => {});
   return res;
 }
 
@@ -174,20 +174,28 @@ function isMileageStale(v, now) {
   return now - Date.parse(v.mileageUpdatedAt) >= v.cadenceDays * DAY_MS;
 }
 
+// A push can arrive a few minutes earlier than yesterday's delivery.
+function elapsed(previous, days, now) {
+  return !previous || now - previous >= days * DAY_MS - 5 * 60_000;
+}
+
 async function checkAndNotify(alwaysShow) {
   const base = { icon: '/favicon.ico', badge: '/favicon.ico', renotify: true };
   const snap = await readJson(SNAPSHOT_URL, { vehicles: [] });
-  const vehicles = snap.vehicles || [];
+  const now = Date.now();
+  const vehicles = (snap.vehicles || []).map((v) => ({
+    ...v,
+    due: v.due + (v.attention || []).filter((time) => time <= now).length,
+  }));
   const state = await readJson(STATE_URL, {});
   const lastMileage = state.mileage || {};
   const lastMaint = state.maint || {};
-  const now = Date.now();
   let shown = 0;
 
   for (const v of vehicles) {
     // 1. Mileage-update prompt: reading is stale AND we haven't prompted
     //    within the vehicle's mileage frequency.
-    if (isMileageStale(v, now) && now - (lastMileage[v.id] || 0) >= v.cadenceDays * DAY_MS) {
+    if (isMileageStale(v, now) && elapsed(lastMileage[v.id], v.cadenceDays, now)) {
       const days = Math.max(1, Math.floor((now - Date.parse(v.mileageUpdatedAt)) / DAY_MS));
       await self.registration.showNotification('🧭 Update your mileage', {
         ...base,
@@ -204,7 +212,7 @@ async function checkAndNotify(alwaysShow) {
     // 2. Maintenance reminder: items due AND the vehicle's maintenance
     //    frequency has elapsed since we last reminded.
     const maintDays = v.maintenanceCadenceDays > 0 ? v.maintenanceCadenceDays : 7;
-    if (v.due > 0 && now - (lastMaint[v.id] || 0) >= maintDays * DAY_MS) {
+    if (v.due > 0 && elapsed(lastMaint[v.id], maintDays, now)) {
       await self.registration.showNotification(
         `🔧 ${v.due} maintenance item${v.due > 1 ? 's' : ''} due`,
         {

@@ -165,6 +165,14 @@ describe('recording services', () => {
 });
 
 describe('custom items', () => {
+  it.each([1, 250, 500, 501, 5000])('clears a completed %i mile reminder', (intervalMiles) => {
+    const rec = addCustomItem(makeRec(), { name: 'Check', intervalMiles, milesAgo: null });
+    const id = rec.customItems[0].id;
+    const done = completeTask(rec, id, rec.currentMileage);
+    expect(taskFor(done, id).status).toBe('ok');
+    expect(taskFor({ ...done, currentMileage: done.currentMileage + intervalMiles }, id).status).toBe('overdue');
+  });
+
   it('adds a custom item seeded from miles-ago and counts it as due when elapsed', () => {
     let rec = makeRec();
     rec = addCustomItem(rec, { name: 'Fuel filter', intervalMiles: 30_000, milesAgo: 35_000 });

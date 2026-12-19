@@ -29,47 +29,76 @@ export default function VehicleSetup({
   const [trimText, setTrimText] = useState('');
   const [engineText, setEngineText] = useState('');
 
+  const resetTrim = () => {
+    setTrimChoice(null);
+    setManualTrim(false);
+    setTrims([]);
+    setTrimText('');
+    setEngineText('');
+    setError(null);
+  };
+  const chooseModel = (next: string | null) => {
+    if (next === model) return;
+    resetTrim();
+    setModel(next);
+  };
+  const chooseMake = (next: string | null) => {
+    if (next === make) return;
+    chooseModel(null);
+    setModels([]);
+    setMake(next);
+    setError(null);
+  };
+  const chooseYear = (next: string) => {
+    if (next === year) return;
+    chooseMake(null);
+    setMakes([]);
+    setYear(next);
+    setError(null);
+  };
+
+  // A parent selection invalidates every downstream result, including errors
+  // and completion callbacks from slower, previous requests.
   useEffect(() => {
     if (!year) return;
-    setMake(null);
-    setModel(null);
-    setTrimChoice(null);
-    setError(null);
+    let current = true;
     setLoading('makes');
     getMakes(Number(year))
-      .then(setMakes)
-      .catch(() => setError('Could not load vehicle makes. Check your connection.'))
-      .finally(() => setLoading(null));
+      .then((rows) => { if (current) setMakes(rows); })
+      .catch(() => { if (current) setError('Could not load vehicle makes. Check your connection.'); })
+      .finally(() => { if (current) setLoading(null); });
+    return () => { current = false; };
   }, [year]);
 
+  const makeId = makes.find((m) => m.name === make)?.id;
   useEffect(() => {
-    if (!year || !make) return;
-    const makeId = makes.find((m) => m.name === make)?.id;
-    if (!makeId) return;
-    setModel(null);
-    setTrimChoice(null);
-    setError(null);
+    if (!year || !makeId) return;
+    let current = true;
     setLoading('models');
     getModels(Number(year), makeId)
-      .then((m) => {
-        setModels(m);
-        if (m.length === 0) setError(`No ${year} models found for ${make}.`);
+      .then((rows) => {
+        if (!current) return;
+        setModels(rows);
+        if (!rows.length) setError(`No ${year} models found for ${make}.`);
       })
-      .catch(() => setError('Could not load models. Check your connection.'))
-      .finally(() => setLoading(null));
-  }, [year, make]);
+      .catch(() => { if (current) setError('Could not load models. Check your connection.'); })
+      .finally(() => { if (current) setLoading(null); });
+    return () => { current = false; };
+  }, [year, make, makeId]);
 
   useEffect(() => {
     if (!year || !make || !model) return;
-    setTrimChoice(null);
-    setManualTrim(false);
+    let current = true;
     setLoading('trims');
     getTrims(Number(year), make, model)
-      .then((t) => {
-        setTrims(t);
-        if (t.length === 0) setManualTrim(true); // no data → manual entry
+      .then((rows) => {
+        if (!current) return;
+        setTrims(rows);
+        setManualTrim(rows.length === 0);
       })
-      .finally(() => setLoading(null));
+      .catch(() => { if (current) setManualTrim(true); })
+      .finally(() => { if (current) setLoading(null); });
+    return () => { current = false; };
   }, [year, make, model]);
 
   const trimLabels = useMemo(
@@ -100,7 +129,7 @@ export default function VehicleSetup({
       )}
       <Text style={styles.h1}>🚗 Your vehicle</Text>
       <Text style={styles.sub}>
-        Pick your exact car — we use it to build your maintenance schedule.
+        Choose your vehicle. You can adjust the standard checklist after setup.
       </Text>
 
       <Card>
@@ -109,7 +138,7 @@ export default function VehicleSetup({
           value={year}
           placeholder="Select year"
           options={years}
-          onSelect={setYear}
+          onSelect={chooseYear}
         />
         <SelectField
           label="Make"
@@ -118,7 +147,7 @@ export default function VehicleSetup({
           options={makes.map((m) => m.name)}
           loading={loading === 'makes'}
           disabled={!year}
-          onSelect={setMake}
+          onSelect={chooseMake}
         />
         <SelectField
           label="Model"
@@ -127,7 +156,7 @@ export default function VehicleSetup({
           options={models}
           loading={loading === 'models'}
           disabled={!make}
-          onSelect={setModel}
+          onSelect={chooseModel}
         />
 
         {!manualTrim && (

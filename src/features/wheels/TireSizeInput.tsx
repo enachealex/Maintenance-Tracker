@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Field } from '../../components/ui';
 import { colors, spacing } from '../../theme';
 import { FitmentWarning, geometryOf, parseTireSize, validateTireSize } from '../../core/fitment';
-import { SizeField, stepTireSize } from './logic';
+import { isUsableSize, SizeField, stepTireSize } from './logic';
 
 /**
  * Tire size entry with live feedback.
@@ -33,7 +33,7 @@ export default function TireSizeInput({
    */
   stepperBase?: string;
 }) {
-  const size = parseTireSize(value);
+  const size = isUsableSize(value) ? parseTireSize(value) : null;
   const warnings: FitmentWarning[] = size ? validateTireSize(size) : [];
   const geometry = size ? geometryOf(size) : null;
   const unreadable = value.trim().length > 0 && !size;

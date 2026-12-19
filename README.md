@@ -1,68 +1,68 @@
 # Maintenance Tracker
 
-A React Native (Expo) app that tracks vehicle maintenance by mileage and nags you weekly until overdue work gets done.
+An Expo SDK 58 app for a multi-vehicle garage, service history, mileage reminders and tire previews. It runs on Android, iOS and the web.
 
-## What it does
+## Run locally
 
-1. **Garage (home)** — a list of every saved vehicle, each with a **badge showing how many maintenance items are due**. Add as many vehicles as you like; remove ones you no longer own.
-2. **Vehicle setup** — cascading Year → Make → Model → Sub-model & engine pickers.
-   - Makes & models come live from the **NHTSA vPIC API** (US-government database, always current).
-   - Sub-model / engine variants come from the **EPA fueleconomy.gov API** (1984 – current).
-   - If a variant isn't in the EPA data (brand-new models, rare imports), you can type the trim and engine manually.
-3. **Mileage & history** — enter the current odometer reading, then answer a quick questionnaire about which services were already done ("Recently / A while ago / Never–not sure", with an optional "how many miles ago" guesstimate) so the initial checklist reflects reality.
-4. **Checklist dashboard** — every service is shown as **Overdue**, **Due soon** (within 500 mi), or **Upcoming**, with exact due mileages. Update the odometer any time; statuses recompute. Add **custom maintenance items** (name + interval, e.g. "Timing belt every 60,000 mi") per vehicle — they're tracked, reminded, and badge-counted exactly like the standard schedule, and can be removed.
-5. **Reminder frequencies** — two dropdowns per vehicle (**Daily / Weekly / Bi-weekly / Monthly / Custom**): one for how often to be nudged to refresh the odometer, one for how often to be re-reminded about maintenance that's due. If the reading goes stale, the app shows a banner and fires a reminder you can tap to update straight away.
-6. **Reminders** — each overdue/due-soon task schedules a repeating **weekly local notification** that keeps firing until you check the task off, and each vehicle has its own mileage-update prompt on the chosen cadence. Tapping a notification deep-links to that specific vehicle. Completing a task records it in history and silences its reminder.
+Use Node 22.18 or newer and npm. From the repository root, run
 
-Maintenance intervals are industry-standard averages defined in [src/data/schedule.ts](src/data/schedule.ts) — tweak them there if your owner's manual differs.
-
-## Running it
-
-```bash
-npm install
-npx expo start        # scan the QR code with the Expo Go app (iOS/Android)
-npx expo start --web  # quick UI preview in the browser (no notifications on web)
+```sh
+npm ci
+npm run web
+# or npm start for Expo
 ```
 
-### Notifications: what to know
+## Garage and maintenance
 
-Notifications are **local / on-device** — no server or push service required — and differ by platform:
+Home shows your vehicles and due counts. Maintenance lets you set up a vehicle, enter mileage, record a service, correct the last reading, and add custom items. Vehicle setup uses NHTSA and EPA lookups and allows manual trim and engine entry. Lookups need a network connection.
 
-**Native app (Expo Go or an EAS build)** — `src/notifications.ts` uses `expo-notifications`:
-- A repeating weekly reminder per due maintenance task, plus a per-vehicle mileage-update prompt on the chosen cadence. They fire even when the app is closed.
-- On **Android**, scheduled notifications don't survive a reboot; the app re-registers them on launch, so open it occasionally after restarting your phone.
+The [default checklist](src/features/maintenance/schedule.ts) is generic. Choosing a vehicle does not load its manufacturer's service schedule. Items become due at the mileage interval or the time interval, whichever comes first. The warning window is 10% of the mileage interval up to 500 miles, or 14 days before a dated service falls due. Initial mileage estimates have no date. A dated completion starts the time calculation.
 
-**Web / installed PWA** — `src/webNotifications.ts` + `public/sw.js`:
-- The garage screen shows an "Enable reminders" prompt; tapping it requests permission (must be a user gesture).
-- Once granted, the app writes a snapshot into the Cache API (due counts + odometer age + cadence per vehicle) and registers **Periodic Background Sync**. On an **installed Android PWA** the service worker then shows reminders **while the app is closed, offline, with no server**.
-- At each background-sync or push event the service worker decides what to show: a per-vehicle **"Update your mileage"** prompt when the reading is older than that vehicle's mileage frequency (tapping it deep-links into the odometer editor), and/or a per-vehicle **"maintenance due"** reminder. Wake-ups arrive on the browser's schedule (roughly daily), so the worker records when it last showed each reminder (Cache API) and only re-shows once the vehicle's chosen frequency has elapsed — the frequency dropdowns are honored even though the wake-ups aren't ours to schedule.
-- **iOS** PWAs can show notifications when the app is opened, but iOS blocks background/scheduled local notifications — reaching a closed iOS PWA needs server-sent Web Push.
+## Tires
 
-**Web Push backend** (`push-worker/`, optional) — a Cloudflare Worker + cron that nudges every subscribed device on a schedule. The push carries **no vehicle data**; the service worker reads the on-device snapshot and renders the reminder, so nothing personal is stored server-side beyond the anonymous push subscription. Configure the client via `src/pushConfig.ts`. See [push-worker/README.md](push-worker/README.md).
+1. Open **Tires**, choose a vehicle and add a level side photo. Include the entire wheel and keep the hubs visible.
+2. The app scans the photo locally for hub centers and separate rim and tire edges. The amber ring marks the rim, the green ring marks the tire and a dot marks the hub center. On saved photos, open **Align** and tap **Auto-detect** to rescan. Check the guides before saving. To place a wheel manually, tap the hub and then the outside edge. Each wheel has its own scale. Drag the hub or edge and use **Zoom in** for precise adjustments. Match the inner ring to the rim lip. Adjust **Photo angle** for mild horizontal foreshortening.
+3. Confirm the size printed on the tire in the photo. The factory size is an editable comparison baseline. **Edit sizes** keeps drafts separate until you save.
+4. Use **Wheel** to change the rim diameter. **Auto sidewall** adjusts the tire size to keep overall height close, rounding metric aspect ratios to five-point steps. Turn it off to keep the sidewall height as the wheel changes. **Tire height** grows or shrinks the rubber while keeping the same wheel. The sizes are estimates and availability varies.
+5. Try a size, toggle **Original** and **Preview**, or inspect either wheel on web. Save a build, share an image or add rotation tracking. **Align** reopens the existing photo.
 
-For a real native install:
-```bash
-npx eas build --platform android   # or ios (requires an Expo account)
+The web preview and shared image resize the photographed wheel face and sidewall separately. Native builds use the same detector on a downscaled copy and render the preview with clipped image layers. Both are estimates. Angled views, obscured tires and extreme diameter changes may distort the image. The preview does not simulate tread width, a new wheel design, suspension movement or clearance.
+
+## Storage and backups
+
+Garage records live in AsyncStorage under `maintenance-tracker/v1`. Export a backup from Home before moving devices or clearing site data. Web downloads JSON. Native shares JSON text that can be saved as a file. Restore reads a file, validates the entire garage and asks before replacing it.
+
+**Photos stay on the device.** The backup includes saved builds, alignment and local photo references. Keep separate copies of the original photos. If a photo is missing after restore, use **Reattach photo** and confirm alignment. Web stores photo bytes in IndexedDB. Native stores them in the app's document directory. Replacing a photo or removing its vehicle retires the old photo after the garage save succeeds.
+
+If loading fails, retry or restore a known good backup. A failed save shows an unsaved warning. Keep the app open while retrying. There is no cloud synchronization of garage records.
+
+## Reminders
+
+Set mileage and maintenance frequencies separately for each vehicle. A notification opens the relevant car. Delivery depends on device permissions, operating system limits and browser support.
+
+- **Native** uses [Expo notifications](src/notifications.ts). Due tasks use repeating triggers. A dated upcoming task gets a warning and a follow-up, plus a reminder at the first cadence on or after the due date if needed. Mileage prompts use the last update as their anchor. Reopening the app reconciles pending notifications and renews one-shot schedules.
+- **Web and installed PWA** register the [service worker](public/sw.js) independently of notifications. Revisit online once under service worker control to cache the app shell. Enable reminders from Home. The browser caches a snapshot of due counts, future warning dates and mileage timing. Periodic Background Sync runs where supported, on the browser's schedule.
+- **Optional Web Push** uses a [separate Cloudflare Worker](push-worker/README.md) configured in [pushConfig.ts](src/pushConfig.ts). It receives the browser subscription and wake times with intervals. Vehicle identifiers, readings, service details and photos stay local. The Worker checks schedules daily at 15:00 UTC. A push requires a visible notification, so a stale wake can produce a neutral message. Test reminder checks local display only.
+
+## Checks and release
+
+```sh
+npm run typecheck
+npm test -- --runInBand
+node --check public/sw.js
+npm ci --prefix push-worker
+npx tsc --project push-worker/tsconfig.json
+npm test --prefix push-worker
+(cd push-worker && npx wrangler deploy --dry-run)
+npx expo export --platform all
 ```
 
-## Project layout
+[GitHub Actions](.github/workflows/deploy-web.yml) checks pull requests and main, including the worker and web export. Only main can publish the checked web artifact to GitHub Pages. Worker deployment is separate.
 
-```
-App.tsx                     app state, screen routing, reminder syncing
-src/api/vehicles.ts         NHTSA + EPA vehicle-data clients
-src/data/schedule.ts        maintenance items & intervals
-src/logic.ts                per-vehicle due/overdue computation, task completion
-src/cadence.ts              mileage-update cadence math (stale detection)
-src/notifications.ts        native reminder scheduling (expo-notifications)
-src/webNotifications.ts     web/PWA notifications + background-sync snapshot
-public/sw.js                service worker: taps, background sync, web push
-src/storage.ts              AsyncStorage persistence + v1→v2 migration
-src/screens/Home           garage: vehicle list with due-count badges
-src/screens/VehicleSetup    year/make/model/trim pickers
-src/screens/MileageSetup    odometer + service-history questionnaire
-src/screens/Dashboard       per-vehicle checklist, mileage, cadence, remove
-src/components/ui.tsx       shared buttons, cards, searchable select
-src/components/NotificationPrompt.tsx   web "enable reminders" card
-```
+## Code map
 
-Data lives entirely on the user's own device (AsyncStorage / browser `localStorage`) — there is no backend, so no user's data is ever visible to anyone else.
+- [App.tsx](App.tsx) and [shell](src/shell) handle navigation, notification taps and the vehicle chooser.
+- [Core](src/core) contains storage, backups, photo stores, fitment calculations and vehicle lookup clients.
+- [Maintenance](src/features/maintenance) contains setup, due calculations, cadence and the checklist.
+- [Wheels](src/features/wheels) contains calibration, previews, size editing, builds and sharing.
+- [Web reminders](src/webNotifications.ts) manage permissions, snapshots and push registration.

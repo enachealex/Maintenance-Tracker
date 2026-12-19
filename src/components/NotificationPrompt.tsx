@@ -20,10 +20,10 @@ export default function NotificationPrompt({
   onSendTest,
 }: {
   onEnabled: () => void;
-  onSendTest: () => void;
+  onSendTest: () => Promise<boolean>;
 }) {
   const [perm, setPerm] = useState<PermState>(getPermission());
-  const [tested, setTested] = useState(false);
+  const [result, setResult] = useState<'idle' | 'sending' | 'sent' | 'failed'>('idle');
 
   if (!WEB_NOTIFICATIONS_SUPPORTED) return null;
 
@@ -37,13 +37,14 @@ export default function NotificationPrompt({
   if (perm === 'granted') {
     return (
       <View style={styles.grantedCard}>
-        <Text style={styles.grantedText}>🔔 Reminders are on for this device.</Text>
+        <Text style={styles.grantedText}>{result === 'failed' ? 'Test failed. Check your browser settings.' : '🔔 Notifications allowed on this device.'}</Text>
         <Button
-          title={tested ? 'Test sent ✓' : 'Send a test reminder'}
+          title={result === 'sent' ? 'Test sent ✓' : result === 'sending' ? 'Sending…' : 'Test reminder'}
+          disabled={result === 'sending'}
           variant="ghost"
-          onPress={() => {
-            onSendTest();
-            setTested(true);
+          onPress={async () => {
+            setResult('sending');
+            setResult(await onSendTest().catch(() => false) ? 'sent' : 'failed');
           }}
         />
       </View>
@@ -62,7 +63,7 @@ export default function NotificationPrompt({
         <>
           <Text style={styles.body}>
             Get reminded when your vehicles are due for maintenance — even when the app is closed.
-            Everything stays on your device.
+            Vehicle details stay on your device. Web push uses anonymous reminder times.
           </Text>
           <Button title="Enable reminders" onPress={ask} />
         </>

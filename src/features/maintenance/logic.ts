@@ -19,6 +19,21 @@ const DUE_SOON_DAYS = 14;
 const DAY_MS = 86_400_000;
 const MONTH_MS = 30.44 * DAY_MS; // average month
 
+// Leave room after a short-interval check-off before it counts as due again.
+const mileageWarning = (item: ScheduleItem) =>
+  Math.min(DUE_SOON_MILES, Math.floor(item.intervalMiles / 10));
+
+export function serviceDueAt(item: ScheduleItem, state: TaskState): number | null {
+  return item.intervalMonths && state.lastDoneDate
+    ? Date.parse(state.lastDoneDate) + item.intervalMonths * MONTH_MS
+    : null;
+}
+
+export function attentionAt(task: ComputedTask): number | null {
+  const due = serviceDueAt(task.item, task.state);
+  return due == null ? null : due - DUE_SOON_DAYS * DAY_MS;
+}
+
 const emptyState = (): TaskState => ({
   lastDoneMileage: null,
   lastDoneDate: null,
@@ -63,16 +78,13 @@ export function computeTasks(rec: VehicleRecord, now = Date.now()): ComputedTask
       const nextDueMileage = lastDone + item.intervalMiles;
       const milesOverdue = mileage - nextDueMileage;
 
-      let daysOverdue: number | null = null;
-      if (item.intervalMonths && state.lastDoneDate) {
-        const dueAt = Date.parse(state.lastDoneDate) + item.intervalMonths * MONTH_MS;
-        daysOverdue = Math.floor((now - dueAt) / DAY_MS);
-      }
+      const dueAt = serviceDueAt(item, state);
+      const daysOverdue = dueAt == null ? null : Math.floor((now - dueAt) / DAY_MS);
 
       let status: TaskStatus = 'ok';
       if (milesOverdue >= 0 || (daysOverdue != null && daysOverdue >= 0)) status = 'overdue';
       else if (
-        milesOverdue >= -DUE_SOON_MILES ||
+        milesOverdue >= -mileageWarning(item) ||
         (daysOverdue != null && daysOverdue >= -DUE_SOON_DAYS)
       )
         status = 'due-soon';
@@ -95,7 +107,7 @@ export function dueDescription(t: ComputedTask): string {
     return t.daysOverdue === 0 ? 'due today' : `${fmtDays(t.daysOverdue)} overdue`;
   }
   if (t.status === 'due-soon') {
-    if (t.milesOverdue >= -DUE_SOON_MILES) return `due in ${fmtMiles(-t.milesOverdue)}`;
+    if (t.milesOverdue >= -mileageWarning(t.item)) return `due in ${fmtMiles(-t.milesOverdue)}`;
     return `due in ${fmtDays(-t.daysOverdue!)}`;
   }
   return `due at ${fmtMiles(t.nextDueMileage)}`;

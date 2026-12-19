@@ -1,22 +1,25 @@
-/**
- * Pixel access for wheel auto-detection — native implementation.
- *
- * There is no synchronous pixel API on native without extra dependencies,
- * and the auto-detect feature is sugar, not structure: returning null just
- * means the user places the circle with the two taps they already have.
- */
+import { File } from 'expo-file-system';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import { decode } from 'jpeg-js';
+import type { ImageDataLike } from '../../core/fitment';
 
-import { ImageDataLike } from '../../core/fitment';
-
-export interface PixelRead extends ImageDataLike {
-  /** The source image's natural dimensions, for mapping back. */
-  naturalWidth: number;
-  naturalHeight: number;
-}
-
-export async function readImagePixels(
-  _uri: string,
-  _maxEdge: number,
-): Promise<PixelRead | null> {
-  return null;
+/** Decode only a small local copy. Never pass the original camera file to the JS decoder. */
+export async function readImagePixels(uri: string, maxEdge: number): Promise<ImageDataLike | null> {
+  const context = ImageManipulator.manipulate(uri, { maxWidth: maxEdge, maxHeight: maxEdge });
+  try {
+    const image = await context.renderAsync();
+    try {
+      const result = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.95 });
+      const file = new File(result.uri);
+      try {
+        return decode(await file.bytes(), { useTArray: true, maxResolutionInMP: 1, maxMemoryUsageInMB: 32 });
+      } finally {
+        if (file.exists) file.delete();
+      }
+    } finally {
+      image.release();
+    }
+  } finally {
+    context.release();
+  }
 }
