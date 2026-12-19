@@ -91,7 +91,7 @@ function Stepper({ label, color, value, next, onChange, horizontal }: {
     </Pressable>;
   }
   return (
-    <View style={horizontal ? [styles.card, styles.wide] : styles.card}>
+    <View style={[styles.card, horizontal ? styles.wide : styles.half]}>
       <Text style={[styles.setting, { textAlign: 'center', color }]}>{label}</Text>
       <View style={styles.row}>
         {control(-1)}
@@ -108,8 +108,9 @@ const styles = StyleSheet.create({
   tab: { minHeight: 42, justifyContent: 'center', paddingHorizontal: 4 },
   label: { fontSize: 14, color: colors.textDim },
   active: { color: colors.text, fontWeight: '800' },
-  card: { backgroundColor: colors.card, paddingTop: 9, paddingHorizontal: 2, borderRadius: 12, flex: 1 },
-  wide: { flex: 0, paddingTop: 0, paddingLeft: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  card: { backgroundColor: colors.card, paddingTop: 9, paddingHorizontal: 2, borderRadius: 12 },
+  half: { flex: 1 },
+  wide: { minHeight: 46, paddingTop: 0, paddingLeft: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   button: { width: 42, height: 46, justifyContent: 'center', alignItems: 'center' },
   value: { flexShrink: 1, color: colors.text, fontSize: 17, fontWeight: '800' },
   setting: { color: colors.text, fontSize: 14, fontWeight: '700' },
