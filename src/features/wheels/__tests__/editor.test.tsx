@@ -76,6 +76,11 @@ it('links rim and tire dimensions without changing the original photo size', asy
   await press('Auto sidewall');
   await press('Decrease wheel');
   expect(target()).toBe('225/45R17');
+  await press('Increase tire width');
+  expect(target()).toBe('235/45R17');
+  expect(fields('Text').some((node) => node.children.includes('+10mm'))).toBe(true);
+  await press('Decrease tire width');
+  expect(target()).toBe('225/45R17');
   expect(props.onSetFittedSize).not.toHaveBeenCalled();
   expect(props.onSetPhoto).not.toHaveBeenCalled();
 });

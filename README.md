@@ -12,6 +12,13 @@ npm run web
 # or npm start for Expo
 ```
 
+## Use on an iPhone
+
+- **Home Screen.** Open [Maintenance Tracker](https://maintenance.thejumpvault.com/) in Safari, choose **Share → Add to Home Screen**, enable **Open as Web App** and tap **Add**. See [Apple’s instructions](https://support.apple.com/guide/iphone/bookmark-a-website-iph42ab2f3a7/ios). This install uses the web build.
+- **Native iPhone app from Windows.** Run [Build unsigned iPhone app](.github/workflows/build-ios.yml) from GitHub Actions on the desired commit. The workflow also runs when its definition changes on main. Download the artifact within 14 days and unpack it. Compare `Get-FileHash .\MaintenanceTracker-unsigned.ipa -Algorithm SHA256` with `SHA256SUMS`. The app needs signing for your device. [Sideloadly](https://sideloadly.io/) is a third-party Windows option. Use the IPA with the phone connected and complete signing locally. [Free personal profiles expire after seven days](https://developer.apple.com/help/account/basics/about-your-developer-account).
+
+The native app and web app have separate storage. Back up your garage before switching and retain the original photos.
+
 ## Garage and maintenance
 
 My Garage shows your vehicles and due counts. Select a vehicle to open **Maintenance**. The **Maintenance** and **Tires** tabs stay on that vehicle. Use **Garage** to choose another one. Maintenance lets you set up a vehicle, enter mileage, record a service, correct the last reading, and add custom items. Vehicle setup uses NHTSA and EPA lookups and allows manual trim and engine entry. Lookups need a network connection.
@@ -23,10 +30,10 @@ The [default checklist](src/features/maintenance/schedule.ts) is generic. Choosi
 1. Choose a vehicle, open **Tires** and add a level side photo. Include the entire wheel and keep the hubs visible.
 2. The app scans the photo locally for hub centers and separate rim and tire edges. The amber ring marks the rim, the green ring marks the tire and a dot marks the hub center. On saved photos, open **Align** and tap **Auto-detect** to rescan. Check the guides before saving. To place a wheel manually, tap the hub and then the outside edge. Each wheel has its own scale. Drag the hub or edge and use **Zoom in** for precise adjustments. Match the inner ring to the rim lip. Use **Photo angle** to match the apparent width and **Wheel tilt** to line up slanted rims.
 3. Confirm the size printed on the tire in the photo. The factory size is an editable comparison baseline. **Edit sizes** keeps drafts separate until you save.
-4. Use **Wheel** to change the rim diameter. **Auto sidewall** adjusts the tire size to keep overall height close, rounding metric aspect ratios to five-point steps. Turn it off to keep the sidewall height as the wheel changes. **Tire height** grows or shrinks the rubber while keeping the same wheel. The sizes are estimates and availability varies.
+4. Use **Wheel** to change the rim diameter. **Auto sidewall** adjusts the tire size to keep overall height close, rounding metric aspect ratios to five-point steps. Turn it off to keep the sidewall height as the wheel changes. **Tire height** grows or shrinks the rubber while keeping the same wheel. **Tire width** steps by 10 mm for metric sizes or half an inch for flotation sizes. Metric changes keep the aspect ratio, so the sidewall height also changes. The sizes are estimates and availability varies.
 5. Try a size, toggle **Original** and **Preview**, or inspect either wheel on web. Save a build, share an image or add rotation tracking. **Align** reopens the existing photo.
 
-The web preview and shared image resize the photographed wheel face and sidewall separately. Native builds use the same detector on a downscaled copy and render the preview with clipped image layers. Both are estimates. Angled views, obscured tires and extreme diameter changes may distort the image. The preview does not simulate tread width, a new wheel design, suspension movement or clearance.
+The web preview and shared image resize the photographed wheel face and sidewall separately. Native builds use the same detector on a downscaled copy and render the preview with clipped image layers. The width estimate uses the sizes you enter and each rim’s apparent angle. A wider tire extends equally on both sides of its centerline at a fixed wheel offset. The effect is strongest at an angle and disappears in a direct side view. The preview limits extreme changes to keep the rim visible. A photo alone cannot tell you the actual tread width or clearance.
 
 ## Storage and backups
 

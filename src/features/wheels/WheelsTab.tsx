@@ -229,6 +229,10 @@ export default function WheelsTab({
                 value={`${comparison.diameterDeltaMm >= 0 ? '+' : ''}${comparison.diameterDeltaMm.toFixed(0)}mm (${comparison.diameterDeltaPercent >= 0 ? '+' : ''}${comparison.diameterDeltaPercent.toFixed(1)}%)`}
               />
               <Row
+                label="Section width"
+                value={`${comparison.sectionWidthDeltaMm >= 0 ? '+' : ''}${comparison.sectionWidthDeltaMm.toFixed(0)}mm`}
+              />
+              <Row
                 label="Sidewall"
                 value={`${comparison.sidewallDeltaMm >= 0 ? '+' : ''}${comparison.sidewallDeltaMm.toFixed(0)}mm`}
               />
@@ -343,7 +347,7 @@ export default function WheelsTab({
           )}
 
           <Text style={styles.fittedNote}>
-            Preview estimates diameter and sidewall changes. Wheel design and tire width are not simulated.
+            Angled previews estimate width from the tire sizes and rim angle. Wheel offset stays fixed.
           </Text>
           <Text style={styles.disclaimer}>
             This preview cannot confirm fitment or safety. Before

@@ -81,6 +81,36 @@ it.each(['225/40R18', '215/40R16', '245/50R18'])('maps the rim, tread and backgr
   }
 });
 
+it('projects section width separately for each angle and scale at fixed diameter', () => {
+  const base = parseTireSize('33x10.50R17')!;
+  const wider = parseTireSize('33x12.50R17')!;
+  const map = (widthRatio: number, scale = 1) =>
+    wheelMapping({ ...first, pixelsPerInch: 4, widthRatio }, base, wider, scale);
+  expect(map(1).widthShift).toBe(0);
+  expect(map(1.05).widthShift).toBe(0);
+  expect(map(0.6).widthShift).toBeCloseTo(3.2);
+  expect(map(0.6, 0.5).widthShift).toBeCloseTo(1.6);
+  expect(map(0.3).widthShift).toBeGreaterThan(map(0.6).widthShift);
+  const narrow = wheelMapping({ ...first, widthRatio: 0.14 }, wider, parseTireSize('33x6R17')!, 1);
+  expect(narrow.widthShift).toBeLessThan(0);
+  expect(narrow.target * narrow.aspect + narrow.widthShift).toBeGreaterThan(narrow.targetRim * narrow.aspect);
+});
+
+it.each([['33x12.50R17', -1], ['33x8.50R17', 1]] as const)(
+  'moves both shoulders for %s without moving the hub, rim, top or background', (size, direction) => {
+    const width = 150, height = 150;
+    const data = Uint8ClampedArray.from({ length: width * height * 4 }, (_, i) => (i >> 2) % width);
+    const out = data.slice();
+    const cal = { ...first, centerX: 75.5, centerY: 75.5, pixelsPerInch: 4, widthRatio: 0.6, shear: 0.2 };
+    const m = wheelMapping(cal, parseTireSize('33x10.50R17')!, parseTireSize(size)!, 1);
+    remapWheel({ width, height, data }, out, m);
+    const delta = (x: number, y = 75) => out[(y * width + x) * 4] - x;
+    expect(Math.sign(delta(111))).toBe(direction);
+    expect(Math.sign(delta(39))).toBe(-direction);
+    expect([delta(75), delta(98), delta(88, 9), delta(130)]).toEqual([0, 0, 0, 0]);
+  }
+);
+
 it('resamples only the two wheel areas from the untouched source, even on repeat previews', () => {
   const width = 120, height = 50;
   const data = Uint8ClampedArray.from({ length: width * height * 4 }, (_, i) => i % 251);

@@ -149,6 +149,17 @@ export function resizeTire(size: TireSize, step: -1 | 1): string | null {
   return result && isUsableSize(result) ? result : null;
 }
 
+/** Metric aspect ratio stays fixed. Flotation sizes specify height independently. */
+export function resizeWidth(size: TireSize, step: -1 | 1): string | null {
+  if (size.kind === 'flotation') {
+    const sectionWidthMm = size.sectionWidthMm + step * 12.7;
+    if (sectionWidthMm < 4 * 25.4 || sectionWidthMm > 24 * 25.4) return null;
+    return flotationSize({ ...size, sectionWidthMm }, geometryOf(size).overallDiameterIn, size.rimDiameterIn);
+  }
+  const result = stepTireSize(size.raw, 'width', step);
+  return result && isUsableSize(result) ? result : null;
+}
+
 /** The dimension a stepper adjusts. */
 export type SizeField = 'width' | 'aspect' | 'rim';
 

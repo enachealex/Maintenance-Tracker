@@ -1,6 +1,7 @@
 import {
   addBuild,
   resizeTire,
+  resizeWidth,
   resizeWheel,
   stepTireSize,
   setFittedSize,
@@ -187,6 +188,8 @@ describe('wheel and tire controls', () => {
     expect(resizeWheel(size, 18, true)).toBe('33x12.50R18');
     expect(resizeWheel(size, 18, false)).toBe('34x12.50R18');
     expect(resizeTire(size, 1)).toBe('34x12.50R17');
+    expect(resizeWidth(size, 1)).toBe('33x13.00R17');
+    expect(resizeWidth(size, -1)).toBe('33x12.00R17');
     expect(resizeWheel(size, 33, true)).toBeNull();
   });
 });

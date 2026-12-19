@@ -1,4 +1,5 @@
 import { detectWheels, parseTireSize } from '..';
+import { distantWheel } from '../perspective';
 import { sourceRadius, wheelMapping } from '../remap';
 import { adjustGuide, detectedGuide, placement, toGuide } from '../../../features/wheels/calibration';
 
@@ -168,6 +169,30 @@ it('distinguishes a bright sidewall rib from the actual metal lip', () => {
   const [wheel] = detectWheels(image, 0.73);
   expect(Math.abs(wheel.rimRadius - 29)).toBeLessThanOrEqual(2);
   expect(Math.abs(wheel.r - 44)).toBeLessThanOrEqual(2);
+});
+
+it('locates a motion-blurred companion even when the photo cuts off part of the tread', () => {
+  const near = { x: 112, y: 161, tire: 50, rim: 33, aspect: 0.61, face: 174 };
+  const far = { x: 387, y: 147, tire: 34, rim: 22, aspect: 0.4, face: 190 };
+  const { width, height, data } = scene([near, far], 6);
+  expect(far.x + far.tire * far.aspect).toBeGreaterThan(width);
+  const pixels = new Uint8Array(width * height);
+  for (let i = 0; i < pixels.length; i++) {
+    let sum = 0;
+    for (let dx = -2; dx <= 2; dx++) {
+      const column = Math.max(0, Math.min(width - 1, i % width + dx));
+      sum += data[4 * (i - i % width + column)];
+    }
+    pixels[i] = Math.round(sum / 5);
+  }
+  const hit = distantWheel({ width, height, pixels }, {
+    x: near.x, y: near.y, r: near.tire, rimRadius: near.rim, widthRatio: near.aspect, score: 1,
+  });
+  expect(hit).toBeDefined();
+  expect(Math.hypot(hit!.x - far.x, hit!.y - far.y)).toBeLessThan(2.5);
+  expect(Math.abs(hit!.rimRadius - far.rim)).toBeLessThanOrEqual(2);
+  expect(Math.abs(hit!.r - far.tire)).toBeLessThanOrEqual(2);
+  expect(Math.abs(hit!.widthRatio - far.aspect)).toBeLessThan(0.08);
 });
 
 it('rejects a noisy scene with no concentric wheels', () => {

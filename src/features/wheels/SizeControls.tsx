@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { geometryOf, parseTireSize, TireSize } from '../../core/fitment';
 import { colors, spacing } from '../../theme';
-import { isUsableSize, resizeTire, resizeWheel } from './logic';
+import { isUsableSize, resizeTire, resizeWheel, resizeWidth } from './logic';
 import SizePickers from './SizePickers';
 import TireSizeInput from './TireSizeInput';
 
@@ -47,11 +47,16 @@ export default function SizeControls({ fitted, proposed, onChange }: {
             if (next) onChange(next);
           }} />
         ) : (
-          <View style={styles.row}>
-            <Stepper label="Wheel" value={current.rimDiameterIn + '"'} color="#FFBC55"
-              next={(step) => wheel(current.rimDiameterIn + step)} onChange={onChange} />
-            <Stepper label="Tire height" value={geometry.overallDiameterIn.toFixed(1) + '"'} color="#62F5D1"
-              next={(step) => resizeTire(current, step)} onChange={onChange} />
+          <View style={{ gap: 6 }}>
+            <View style={styles.row}>
+              <Stepper label="Wheel" value={current.rimDiameterIn + '"'} color="#FFBC55"
+                next={(step) => wheel(current.rimDiameterIn + step)} onChange={onChange} />
+              <Stepper label="Tire height" value={geometry.overallDiameterIn.toFixed(1) + '"'} color="#62F5D1"
+                next={(step) => resizeTire(current, step)} onChange={onChange} />
+            </View>
+            <Stepper label="Tire width" color="#62F5D1" horizontal
+              value={current.kind === 'metric' ? current.sectionWidthMm + ' mm' : (current.sectionWidthMm / 25.4).toFixed(2) + '"'}
+              next={(step) => resizeWidth(current, step)} onChange={onChange} />
           </View>
         )}
         <Pressable accessibilityRole="switch" accessibilityLabel="Auto sidewall" accessibilityState={{ checked: auto }}
@@ -70,7 +75,8 @@ export default function SizeControls({ fitted, proposed, onChange }: {
   );
 }
 
-function Stepper({ label, color, value, next, onChange }: {
+function Stepper({ label, color, value, next, onChange, horizontal }: {
+  horizontal?: boolean;
   label: string; color: string; value: string;
   next: (step: -1 | 1) => string | null;
   onChange: (size: string) => void;
@@ -85,7 +91,7 @@ function Stepper({ label, color, value, next, onChange }: {
     </Pressable>;
   }
   return (
-    <View style={styles.card}>
+    <View style={horizontal ? [styles.card, styles.wide] : styles.card}>
       <Text style={[styles.setting, { textAlign: 'center', color }]}>{label}</Text>
       <View style={styles.row}>
         {control(-1)}
@@ -103,6 +109,7 @@ const styles = StyleSheet.create({
   label: { fontSize: 14, color: colors.textDim },
   active: { color: colors.text, fontWeight: '800' },
   card: { backgroundColor: colors.card, paddingTop: 9, paddingHorizontal: 2, borderRadius: 12, flex: 1 },
+  wide: { flex: 0, paddingTop: 0, paddingLeft: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   button: { width: 42, height: 46, justifyContent: 'center', alignItems: 'center' },
   value: { flexShrink: 1, color: colors.text, fontSize: 17, fontWeight: '800' },
   setting: { color: colors.text, fontSize: 14, fontWeight: '700' },

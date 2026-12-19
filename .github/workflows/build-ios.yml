@@ -1,0 +1,63 @@
+name: Build unsigned iPhone app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/build-ios.yml
+
+permissions:
+  contents: read
+
+jobs:
+  iphone:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      COCOAPODS_DISABLE_STATS: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Generate iOS workspace
+        run: |
+          xcodebuild -version
+          npx expo prebuild --platform ios --no-install
+          pod install --project-directory=ios
+      - name: Compile Release for physical iPhones
+        run: |
+          xcodebuild -quiet -workspace ios/MaintenanceTracker.xcworkspace \
+            -scheme MaintenanceTracker -configuration Release \
+            -destination 'generic/platform=iOS' -sdk iphoneos \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Check and package the unsigned app
+        run: |
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/MaintenanceTracker.app"
+          test -s "$app/main.jsbundle"
+          test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
+          executable="$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"
+          lipo "$app/$executable" -verify_arch arm64
+          mkdir Payload
+          ditto "$app" "Payload/MaintenanceTracker.app"
+          ditto -c -k --keepParent --norsrc Payload MaintenanceTracker-unsigned.ipa
+          unzip -tq MaintenanceTracker-unsigned.ipa
+          shasum -a 256 MaintenanceTracker-unsigned.ipa > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MaintenanceTracker-unsigned-iphone
+          path: |
+            MaintenanceTracker-unsigned.ipa
+            SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

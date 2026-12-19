@@ -18,8 +18,17 @@ export function wheelMapping(p: WheelPlacement, fitted: TireSize, proposed: Tire
   const rim = radius * (p.lipRatio ?? rimFraction(fitted));
   const targetRim = Math.min(target * 0.98, rim *
     (proposed.rimDiameterIn + RIM_FLANGE_ALLOWANCE_IN) / (fitted.rimDiameterIn + RIM_FLANGE_ALLOWANCE_IN));
+  // The rim's projected width/height approximates cos(view angle). The photo
+  // already contains the fitted tire, so project only the change in section
+  // width. Assume unchanged offset and half the change on either side.
+  const aspect = p.widthRatio ?? 1;
+  const projected = (proposed.sectionWidthMm - fitted.sectionWidthMm) / (2 * 25.4) *
+    p.pixelsPerInch * scale * Math.sqrt(Math.max(0, 1 - aspect * aspect));
+  // Limit distortion at grazing angles and always leave rubber around the lip.
+  const widthShift = Math.max(-0.8 * (target - targetRim) * aspect,
+    Math.min(projected, target * aspect));
   return {
-    x: p.centerX * scale, y: p.centerY * scale, aspect: p.widthRatio ?? 1, shear: p.shear ?? 0,
+    x: p.centerX * scale, y: p.centerY * scale, aspect, shear: p.shear ?? 0, widthShift,
     radius, target, rim, targetRim,
     hub: Math.min(radius * (p.hubRatio ?? 0), rim * 0.8, targetRim * 0.8),
     // Blend out just beyond the larger tread edge. For a smaller tire use
@@ -50,18 +59,35 @@ export interface Raster {
 
 /** Sample only the affected wheel rectangle, always from the untouched original. */
 export function remapWheel(original: Raster, out: Uint8ClampedArray, m: Mapping) {
-  if (m.target === m.radius && m.targetRim === m.rim) return;
+  if (m.target === m.radius && m.targetRim === m.rim && !m.widthShift) return;
   const { width, height, data } = original;
-  const extent = m.limit * Math.hypot(m.aspect, m.shear);
+  const margin = Math.max(2, m.target * 0.045);
+  const extent = m.limit * Math.hypot(m.aspect, m.shear) +
+    (m.widthShift ? Math.max(0, m.widthShift) + margin : 0);
   const left = Math.max(0, Math.floor(m.x - extent));
   const right = Math.min(width, Math.ceil(m.x + extent));
   const bottom = Math.min(height, Math.ceil(m.y + m.limit));
   for (let y = Math.max(0, Math.floor(m.y - m.limit)); y < bottom; y++) {
     const dy = y + 0.5 - m.y;
+    // Undo the horizontal displacement along each row before undoing diameter.
+    // Both edges follow the wheel tilt. Only the rubber and its immediate
+    // surroundings move, so the rim and hub keep their original perspective.
+    const tilt = dy * m.shear;
+    const chord = m.widthShift && Math.abs(dy) < m.target ? Math.sqrt(m.target ** 2 - dy ** 2) : 0;
+    const shift = m.widthShift * chord / m.target;
+    const lip = shift ? m.aspect * Math.sqrt(Math.max(0, m.targetRim ** 2 - dy ** 2)) : 0;
+    const edge = m.aspect * chord + shift;
+    const end = edge - Math.min(0, shift) + margin;
     for (let x = left; x < right; x++) {
-      const dx = x + 0.5 - m.x;
-      const r = Math.sqrt(((dx - dy * m.shear) / m.aspect) ** 2 + dy ** 2);
-      if (r >= m.limit || r === 0) continue;
+      let dx = x + 0.5 - m.x;
+      const distance = Math.abs(dx - tilt);
+      const displaced = shift && distance > lip && distance < end;
+      if (displaced) {
+        const weight = distance < edge ? (distance - lip) / (edge - lip) : (end - distance) / (end - edge);
+        dx -= Math.sign(dx - tilt) * shift * weight;
+      }
+      const r = Math.sqrt(((dx - tilt) / m.aspect) ** 2 + dy ** 2);
+      if ((!displaced && r >= m.limit) || r === 0) continue;
       const factor = sourceRadius(r, m) / r;
       const u = Math.max(0, Math.min(width - 1, m.x + dx * factor - 0.5));
       const v = Math.max(0, Math.min(height - 1, m.y + dy * factor - 0.5));

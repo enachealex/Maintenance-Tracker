@@ -17,12 +17,6 @@ const cases = photos.map(([id, , expected]) => {
   return { id, image: averagePixels(original, 480), expected };
 });
 
-// Each entry is a photo ID and the zero-based index in its reference list.
-// A new match must never conceal the loss of a previously aligned wheel.
-const knownMisses = new Set([
-  '000046:1', '000047:0', '000282:0', '002016:0', '002016:1', '000535:1', '011253:1', '011254:1',
-]);
-
 const measured = new Map();
 for (const hint of [undefined, 0.6, 0.7, 0.8]) {
   let matched = 0, missed = 0, errors = 0;
@@ -38,11 +32,11 @@ for (const hint of [undefined, 0.6, 0.7, 0.8]) {
     if (hint === undefined || result.errors.length) {
       console.log(id, `${result.matched}/${expected.length}`, ...result.errors);
     }
-    if (result.missingIndices.some(index => !knownMisses.has(`${id}:${index}`))) {
-      console.error(`${id} lost a previously aligned wheel`);
+    if (result.missed) {
+      console.error(`${id} missed reference wheel indices ${result.missingIndices.join(', ')}`);
       process.exitCode = 1;
     }
   }
   console.log(`Lip hint ${hint ?? 'none'} — ${matched} aligned, ${missed} missed, ${errors} incorrect`);
-  if (errors || matched < 66) process.exitCode = 1;
+  if (errors || missed || matched < 74) process.exitCode = 1;
 }
