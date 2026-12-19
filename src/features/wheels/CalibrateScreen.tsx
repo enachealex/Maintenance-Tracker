@@ -57,7 +57,7 @@ export default function CalibrateScreen({ initialFittedSize, existing, onDone, o
     setAnalysis('');
     const fallback = 'Couldn’t separate the rim and tire. Check the guides or place them manually.';
     try {
-      const px = await readImagePixels(picked.uri, 480);
+      const px = await readImagePixels(picked.uri, 480, picked);
       if (version !== generation.current) return;
       const hits = px ? detectWheels(px, size && isUsableSize(fittedSize) ? lip : undefined) : [];
       if (!px || !hits.length) {

@@ -1,18 +1,24 @@
 import { File } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
-import { decode } from 'jpeg-js';
+import { averagePixels, useSourcePixels } from './analysisPixels';
+import { decodeAnalysisPng } from './pngPixels';
 import type { ImageDataLike } from '../../core/fitment';
 
 /** Decode only a small local copy. Never pass the original camera file to the JS decoder. */
-export async function readImagePixels(uri: string, maxEdge: number): Promise<ImageDataLike | null> {
-  const context = ImageManipulator.manipulate(uri, { maxWidth: maxEdge, maxHeight: maxEdge });
+export async function readImagePixels(uri: string, maxEdge: number, source: { width: number; height: number }): Promise<ImageDataLike | null> {
+  const edge = useSourcePixels(source.width, source.height, maxEdge)
+    ? Math.max(source.width, source.height) : maxEdge;
+  const context = ImageManipulator.manipulate(uri, { maxWidth: edge, maxHeight: edge });
   try {
     const image = await context.renderAsync();
     try {
-      const result = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.95 });
+      if (image.width > edge || image.height > edge || image.width * image.height > 1_500_000) return null;
+      // A second JPEG pass changes the few pixels that define a distant rim.
+      const result = await image.saveAsync({ format: SaveFormat.PNG });
       const file = new File(result.uri);
       try {
-        return decode(await file.bytes(), { useTArray: true, maxResolutionInMP: 1, maxMemoryUsageInMB: 32 });
+        const pixels = decodeAnalysisPng(await file.bytes());
+        return edge > maxEdge ? averagePixels(pixels, maxEdge) : pixels;
       } finally {
         if (file.exists) file.delete();
       }

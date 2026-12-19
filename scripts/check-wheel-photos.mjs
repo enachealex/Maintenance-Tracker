@@ -5,7 +5,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import jpeg from 'jpeg-js';
 import { findWheelRings } from '../src/core/fitment/rings.ts';
-import { averagePixels } from '../src/features/wheels/pixels.web.ts';
+import { encode } from 'fast-png';
+import { averagePixels } from '../src/features/wheels/analysisPixels.ts';
+import { decodeAnalysisPng } from '../src/features/wheels/pngPixels.ts';
 import { photos, compare } from './wheel-references.mjs';
 
 const dir = process.argv[2];
@@ -14,7 +16,11 @@ if (!dir) throw new Error('Usage: node scripts/check-wheel-photos.mjs <photo-dir
 // For repeatability use a box average even on full-resolution files.
 const cases = photos.map(([id, , expected]) => {
   const original = jpeg.decode(readFileSync(join(dir, id + '.jpg')), { useTArray: true });
-  return { id, image: averagePixels(original, 480), expected };
+  const image = averagePixels(original, 480);
+  // Exercise the phone's lossless intermediate independently of platform resizing.
+  const copy = decodeAnalysisPng(encode(image));
+  deepStrictEqual(new Uint8Array(copy.data), new Uint8Array(image.data), id + ' PNG round trip');
+  return { id, image, expected };
 });
 
 const measured = new Map();

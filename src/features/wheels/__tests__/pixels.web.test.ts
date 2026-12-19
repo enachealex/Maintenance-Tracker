@@ -1,4 +1,12 @@
-import { averagePixels } from '../pixels.web';
+import { averagePixels, useSourcePixels } from '../analysisPixels';
+
+it('keeps medium photos for averaging and bounds native decoding of camera photos', () => {
+  expect(useSourcePixels(480, 320, 480)).toBe(false);
+  expect(useSourcePixels(640, 960, 480)).toBe(true);
+  expect(useSourcePixels(1440, 900, 480)).toBe(true);
+  expect(useSourcePixels(1440, 1440, 480)).toBe(false);
+  expect(useSourcePixels(4032, 3024, 480)).toBe(false);
+});
 
 it('preserves narrow highlights and includes the last column at non-integer scale', () => {
   const data = new Uint8ClampedArray(5 * 2 * 4);

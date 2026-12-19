@@ -30,7 +30,7 @@ A missed wheel has no matching hub. An incorrect result includes an unexpected h
 | With perspective and contact checks, offline | 74 | 0 | 0 |
 | With perspective and contact checks, browser | 74 | 0 | 0 |
 
-The offline run uses a box average for every image. The browser uses the app's web pixel reader, which limits canvas memory for large photos and preserves narrow highlights on smaller ones. Both runs found 37 pairs at each of the four size settings. The six photos without a clear wheel face returned no guides.
+The offline run uses a box average for every image and checks that all 43 analysis rasters survive the native PNG encoder/decoder format without changing any pixels. It uses a JavaScript encoder for that check. The phone uses the platform encoder. Native and web readers both average medium images and let the platform resize large camera files, so device-specific interpolation can still change results. Both runs found 37 pairs at each of the four size settings. The six photos without a clear wheel face returned no guides.
 
 The eight recovered wheels include both rims on the silver-wheeled Audi in `002016` and one wheel each in `000046`, `000047`, `000282`, `000535`, `011253` and `011254`. For a distant wheel, the first wheel provides a starting scale and angle. The second must have visible evidence for the rim and the tire edge. The bright-floor check requires both wheels to agree. Jest also checks a horizontally blurred tire clipped by the image boundary.
 
