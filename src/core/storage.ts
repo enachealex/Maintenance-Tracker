@@ -74,6 +74,7 @@ function placement(p: unknown): boolean {
   return isObject(p) && Number.isFinite(p.centerX) && Number.isFinite(p.centerY) &&
     typeof p.pixelsPerInch === 'number' && Number.isFinite(p.pixelsPerInch) && p.pixelsPerInch > 0 &&
     (p.widthRatio === undefined || (typeof p.widthRatio === 'number' && p.widthRatio >= 0.5 && p.widthRatio <= 1.2)) &&
+    (p.shear === undefined || (typeof p.shear === 'number' && Math.abs(p.shear) <= 0.5)) &&
     (p.hubRatio === undefined || (typeof p.hubRatio === 'number' && p.hubRatio > 0 && p.hubRatio < 0.4)) &&
     (p.lipRatio === undefined || (typeof p.lipRatio === 'number' && p.lipRatio > 0 && p.lipRatio < 1));
 }

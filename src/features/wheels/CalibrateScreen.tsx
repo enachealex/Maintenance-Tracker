@@ -211,6 +211,7 @@ export default function CalibrateScreen({ initialFittedSize, existing, onDone, o
                   width: percent(2 * rx, crop.width), height: percent(2 * ry, crop.height),
                   borderRadius: '50%', borderColor: i !== active ? '#FFF' : index === 1 ? '#FFBC55' : index === 2 ? '#FFF' : color,
                   borderWidth: index ? 1 : 2,
+                  transform: [{ skewX: `${Math.atan(g.shear ?? 0)}rad` }],
                 }} />;
               })}
               <View style={[styles.dot, { backgroundColor: color, left: percent(cx, crop.width), top: percent(cy, crop.height) }]} />
@@ -240,7 +241,9 @@ export default function CalibrateScreen({ initialFittedSize, existing, onDone, o
               adjust={(d) => change(guide, { lip: (guide.lip ?? lip) + d * 0.01 })} />
             <Adjustment name="Photo angle" value={Math.round(guide.width * 100) + '%'}
               adjust={(d) => change(guide, { width: guide.width + d * 0.01 })} />
-            <Text style={styles.hint}>Fit the inner ring to the metal lip. Narrow both rings for a slightly angled photo.</Text>
+            <Adjustment name="Wheel tilt" value={Math.round(Math.atan(guide.shear ?? 0) * 180 / Math.PI) + '°'}
+              adjust={(d) => change(guide, { shear: (guide.shear ?? 0) + d * 0.02 })} />
+            <Text style={styles.hint}>Fit the inner ring to the metal lip. Adjust the angle and tilt until both rings follow the wheel.</Text>
           </>}
         </>}
         {guide?.r > 0 && guide.r * width / photo.width < 6 &&

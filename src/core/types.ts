@@ -65,6 +65,8 @@ export interface WheelPlacement {
   /** Horizontal/vertical radius ratio and visible rim/tire radius ratio. */
   widthRatio?: number;
   lipRatio?: number;
+  /** Horizontal shift per vertical pixel for an oblique wheel face. */
+  shear?: number;
   /** Visible centre cap as a fraction of the outer tire radius, when detected. */
   hubRatio?: number;
 }

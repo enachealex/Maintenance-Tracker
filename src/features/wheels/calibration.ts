@@ -3,12 +3,13 @@ import { DetectedWheel, geometryOf, pixelsPerInch, TireSize } from '../../core/f
 import { rimFraction } from '../../core/fitment/remap';
 
 export type Point = { x: number; y: number };
-export type Guide = Point & { r: number; width: number; lip?: number; hub?: number };
+export type Guide = Point & { r: number; width: number; shear?: number; lip?: number; hub?: number };
 
 /** Preserve measurements in the original image, including downsampling roundoff. */
 export function detectedGuide(hit: DetectedWheel, sx: number, sy: number): Guide {
   return {
-    x: hit.x * sx, y: hit.y * sy, r: hit.r * sy, width: hit.widthRatio * sx / sy,
+    x: hit.x * sx, y: hit.y * sy, r: hit.r * sy, width: clamp(hit.widthRatio * sx / sy, 0.5, 1.1),
+    shear: hit.shear ? clamp(hit.shear * sx / sy, -0.5, 0.5) : undefined,
     lip: hit.rimRadius / hit.r, hub: hit.hubRadius ? hit.hubRadius / hit.r : undefined,
   };
 }
@@ -17,19 +18,20 @@ export function toGuide(p: WheelPlacement, size: TireSize): Guide {
   return {
     x: p.centerX, y: p.centerY,
     r: p.pixelsPerInch * geometryOf(size).overallDiameterIn / 2,
-    width: p.widthRatio ?? 1, lip: p.lipRatio, hub: p.hubRatio,
+    width: p.widthRatio ?? 1, shear: p.shear, lip: p.lipRatio, hub: p.hubRatio,
   };
 }
 
 export function placement(g: Guide, size: TireSize): WheelPlacement {
   return {
     centerX: g.x, centerY: g.y, pixelsPerInch: pixelsPerInch(g.r * 2, geometryOf(size)),
-    widthRatio: g.width, lipRatio: g.lip ?? rimFraction(size), hubRatio: g.hub,
+    widthRatio: g.width, shear: g.shear, lipRatio: g.lip ?? rimFraction(size), hubRatio: g.hub,
   };
 }
 
 export function radiusTo(g: Guide, p: Point) {
-  return Math.hypot((p.x - g.x) / g.width, p.y - g.y);
+  const dy = p.y - g.y;
+  return Math.hypot((p.x - g.x - dy * (g.shear ?? 0)) / g.width, dy);
 }
 
 export interface GuideDrag {
@@ -71,7 +73,8 @@ export function adjustGuide(g: Guide, patch: Partial<Guide>, width: number, heig
   return {
     x: clamp(next.x, 0, width), y: clamp(next.y, 0, height),
     r: radius,
-    width: clamp(next.width, 0.55, 1.1),
+    width: clamp(next.width, 0.5, 1.1),
+    shear: next.shear === undefined ? undefined : clamp(next.shear, -0.5, 0.5),
     // Editing the rubber boundary should leave measured metal edges in place.
     lip: next.lip === undefined ? undefined : clamp(next.lip * ratio, 0.35, 0.96),
     hub: next.hub === undefined ? undefined : Math.min(next.hub * ratio, 0.34),

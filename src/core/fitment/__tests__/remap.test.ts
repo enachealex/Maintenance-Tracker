@@ -29,6 +29,23 @@ it('keeps a zoom crop inside the photo and uses the ellipse when dragging the ou
   expect(adjustGuide(guide, { x: -5, y: 500 }, 120, 50)).toMatchObject({ x: 0, y: 50 });
 });
 
+it('keeps the same tilt in saved guides, touch coordinates and the resized preview', () => {
+  const tilt = { ...guide, shear: 0.4, width: 0.6 };
+  const saved = placement(tilt, fitted);
+  const restored = toGuide(saved, fitted);
+  expect(restored.shear).toBeCloseTo(0.4);
+  expect(radiusTo(restored, { x: guide.x + 0.4 * guide.r, y: guide.y + guide.r })).toBeCloseTo(guide.r);
+  const m = wheelMapping(saved, fitted, parseTireSize('225/45R20')!, 1);
+  const width = 64, height = 50;
+  const data = Uint8ClampedArray.from({ length: width * height * 4 }, (_, i) => (i >> 2) % width * 4);
+  const out = data.slice();
+  remapWheel({ width, height, data }, out, m);
+  // At the same height only the point inside the tilted ellipse should move.
+  const changed = (x: number) => out[(36 * width + x) * 4] !== data[(36 * width + x) * 4];
+  expect(changed(42)).toBe(true);
+  expect(changed(18)).toBe(false);
+});
+
 it('switches wheels on touch, keeps the grab offset and allows a first edge tap', () => {
   const second = { ...guide, x: 92, r: 16, width: 1 };
   const guides = [guide, second];

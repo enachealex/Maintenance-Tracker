@@ -2,7 +2,7 @@ import { detectWheels, parseTireSize } from '..';
 import { sourceRadius, wheelMapping } from '../remap';
 import { adjustGuide, detectedGuide, placement, toGuide } from '../../../features/wheels/calibration';
 
-type Wheel = { x: number; y: number; tire: number; rim: number; aspect: number; face: number };
+type Wheel = { x: number; y: number; tire: number; rim: number; aspect: number; shear?: number; face: number };
 
 // Dark wheel wells, road, spokes and a centre cap. The detector receives
 // only the finished RGBA raster. No geometry hints are passed with it.
@@ -14,7 +14,8 @@ function scene(wheels: Wheel[], noise = 12) {
     for (let x = 0; x < width; x++) {
       let v = y > 185 ? 84 : (y > 65 && y < 181 ? 160 : 201);
       for (const wheel of wheels) {
-        const dx = (x - wheel.x) / wheel.aspect, dy = y - wheel.y;
+        const dy = y - wheel.y;
+        const dx = (x - wheel.x - dy * (wheel.shear ?? 0)) / wheel.aspect;
         const distance = Math.hypot(dx, dy);
         if (distance < wheel.tire * 1.08 && dy < 0) v = 9;
         if (distance <= wheel.tire) v = 28;
@@ -50,6 +51,28 @@ it.each([[1, 213, 12], [0.85, 213, 15], [1, 80, 20]])(
     });
   },
 );
+
+it('fits a slanted rim and measures the tire on the same axis', () => {
+  const wheel = { x: 96, y: 164, tire: 48, rim: 32, aspect: 0.8, shear: -0.2, face: 190 };
+  const [hit] = detectWheels(scene([wheel], 8));
+  expect(Math.hypot(hit.x - wheel.x, hit.y - wheel.y)).toBeLessThan(2);
+  expect(Math.abs(hit.r - wheel.tire)).toBeLessThanOrEqual(2);
+  expect(Math.abs(hit.rimRadius - wheel.rim)).toBeLessThanOrEqual(1);
+  expect(Math.abs(hit.shear! - wheel.shear)).toBeLessThan(0.05);
+});
+
+it('ignores chrome outline badges with empty dark interiors', () => {
+  const image = scene([], 0);
+  for (let y = 0; y < image.height; y++) {
+    for (let x = 0; x < image.width; x++) {
+      const r = Math.min(Math.hypot(x - 130, y - 140), Math.hypot(x - 270, y - 140));
+      if (r > 27) continue;
+      const i = 4 * (y * image.width + x);
+      image.data.fill(r >= 16 && r <= 19 ? 210 : 21, i, i + 3);
+    }
+  }
+  expect(detectWheels(image)).toEqual([]);
+});
 
 it('handles a close-up and preserves the hub while changing the wheel and tire', () => {
   const hits = detectWheels(scene([{ x: 207, y: 120, tire: 100, rim: 75, aspect: 0.8, face: 185 }], 8));

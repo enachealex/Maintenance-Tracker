@@ -26,13 +26,14 @@ export default function WheelPreview({ photo, proposedSize, width, uri, onError 
       {fitted && proposed && placements(cal).map((p, i) => {
         const m = wheelMapping(p, fitted, proposed, k);
         if (m.radius === m.target && m.rim === m.targetRim) return null;
+        const tilt = Math.atan(m.shear);
         const disc = (r: number) => ({
           left: m.x - r, top: m.y - r, width: 2 * r, height: 2 * r,
-          borderRadius: r, transform: [{ scaleX: m.aspect }],
+          borderRadius: r, transform: [{ skewX: `${tilt}rad` }, { scaleX: m.aspect }],
         });
         const layer = (r: number, zoom: number) => (
           <View style={[styles.circle, disc(r)]}>
-            <View style={{ width: r * 2, height: r * 2, transform: [{ scaleX: 1 / m.aspect }] }}>
+            <View style={{ width: r * 2, height: r * 2, transform: [{ scaleX: 1 / m.aspect }, { skewX: `${-tilt}rad` }] }}>
               <Image source={{ uri }} resizeMode="stretch" style={{
                 position: 'absolute', width: width * zoom, height: height * zoom,
                 left: r - m.x * zoom, top: r - m.y * zoom,

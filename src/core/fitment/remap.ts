@@ -19,7 +19,7 @@ export function wheelMapping(p: WheelPlacement, fitted: TireSize, proposed: Tire
   const targetRim = Math.min(target * 0.98, rim *
     (proposed.rimDiameterIn + RIM_FLANGE_ALLOWANCE_IN) / (fitted.rimDiameterIn + RIM_FLANGE_ALLOWANCE_IN));
   return {
-    x: p.centerX * scale, y: p.centerY * scale, aspect: p.widthRatio ?? 1,
+    x: p.centerX * scale, y: p.centerY * scale, aspect: p.widthRatio ?? 1, shear: p.shear ?? 0,
     radius, target, rim, targetRim,
     hub: Math.min(radius * (p.hubRatio ?? 0), rim * 0.8, targetRim * 0.8),
     // Blend out just beyond the larger tread edge. For a smaller tire use
@@ -52,14 +52,15 @@ export interface Raster {
 export function remapWheel(original: Raster, out: Uint8ClampedArray, m: Mapping) {
   if (m.target === m.radius && m.targetRim === m.rim) return;
   const { width, height, data } = original;
-  const left = Math.max(0, Math.floor(m.x - m.limit * m.aspect));
-  const right = Math.min(width, Math.ceil(m.x + m.limit * m.aspect));
+  const extent = m.limit * Math.hypot(m.aspect, m.shear);
+  const left = Math.max(0, Math.floor(m.x - extent));
+  const right = Math.min(width, Math.ceil(m.x + extent));
   const bottom = Math.min(height, Math.ceil(m.y + m.limit));
   for (let y = Math.max(0, Math.floor(m.y - m.limit)); y < bottom; y++) {
     const dy = y + 0.5 - m.y;
     for (let x = left; x < right; x++) {
       const dx = x + 0.5 - m.x;
-      const r = Math.sqrt((dx / m.aspect) ** 2 + dy ** 2);
+      const r = Math.sqrt(((dx - dy * m.shear) / m.aspect) ** 2 + dy ** 2);
       if (r >= m.limit || r === 0) continue;
       const factor = sourceRadius(r, m) / r;
       const u = Math.max(0, Math.min(width - 1, m.x + dx * factor - 0.5));
