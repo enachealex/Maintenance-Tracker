@@ -8,7 +8,7 @@ export type Guide = Point & { r: number; width: number; shear?: number; lip?: nu
 /** Preserve measurements in the original image, including downsampling roundoff. */
 export function detectedGuide(hit: DetectedWheel, sx: number, sy: number): Guide {
   return {
-    x: hit.x * sx, y: hit.y * sy, r: hit.r * sy, width: clamp(hit.widthRatio * sx / sy, 0.2, 1.1),
+    x: hit.x * sx, y: hit.y * sy, r: hit.r * sy, width: clamp(hit.widthRatio * sx / sy, 0.14, 1.1),
     shear: hit.shear ? clamp(hit.shear * sx / sy, -0.5, 0.5) : undefined,
     lip: hit.rimRadius / hit.r, hub: hit.hubRadius ? hit.hubRadius / hit.r : undefined,
   };
@@ -73,7 +73,7 @@ export function adjustGuide(g: Guide, patch: Partial<Guide>, width: number, heig
   return {
     x: clamp(next.x, 0, width), y: clamp(next.y, 0, height),
     r: radius,
-    width: clamp(next.width, 0.2, 1.1),
+    width: clamp(next.width, 0.14, 1.1),
     shear: next.shear === undefined ? undefined : clamp(next.shear, -0.5, 0.5),
     // Editing the rubber boundary should leave measured metal edges in place.
     lip: next.lip === undefined ? undefined : clamp(next.lip * ratio, 0.35, 0.96),
@@ -96,5 +96,9 @@ export function calibrationCrop(photo: { width: number; height: number }, focus?
 export function separated(guides: Guide[]) {
   if (guides.length < 2) return true;
   const [a, b] = guides;
-  return Math.hypot(a.x - b.x, a.y - b.y) >= a.r + b.r;
+  // Viewed nearly head-on, the two projected tires can be much closer
+  // together than their heights suggest. Check their horizontal bounds.
+  const extent = (g: Guide) => g.r * Math.hypot(g.width, g.shear ?? 0);
+  return Math.abs(a.x - b.x) >= extent(a) + extent(b) ||
+    Math.hypot(a.x - b.x, a.y - b.y) >= a.r + b.r;
 }

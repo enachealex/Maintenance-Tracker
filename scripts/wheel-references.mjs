@@ -66,5 +66,5 @@ export function compare(expected, wheels) {
     if (issues.length) errors.push(`check ${issues.join(' and ')} at x=${x}`);
     else matched++;
   }
-  return { matched, missed: left.length, errors };
+  return { matched, missed: left.length, missingIndices: left.map(w => expected.indexOf(w)), errors };
 }

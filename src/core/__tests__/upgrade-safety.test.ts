@@ -245,6 +245,8 @@ describe('the Wheels feature cannot disturb existing data', () => {
                 pixelsPerInch: 20.02,
                 centerX: 640,
                 centerY: 480,
+                widthRatio: 0.15,
+                shear: 0.3,
                 imageWidth: 1600,
                 imageHeight: 1200,
               },

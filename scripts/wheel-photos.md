@@ -14,7 +14,7 @@ The detector runs before the checker looks at the reference coordinates. The che
 - Each radius is within 2 pixels or 10% of its reference, whichever is larger.
 - The projected width-to-height ratio is within 0.12 of the hand estimate.
 
-A missed wheel has no matching hub. An incorrect result includes an unexpected hub or a detected hub with a bad boundary or angle. An unexpected guide can occur in a photo with a missed wheel. Hub centers are scored separately from any decorative center cap, whose edge may be indistinct. The script requires both wheels on each of the four Commons examples and five dark or angled pairs, at least 53 aligned wheels overall and zero incorrect guides for each hint. It also checks that the detected hubs, rims and angles stay fixed across hints.
+A missed wheel has no matching hub. An incorrect result includes an unexpected hub or a detected hub with a bad boundary or angle. An unexpected guide can occur in a photo with a missed wheel. Hub centers are scored separately from any decorative center cap, whose edge may be indistinct. The script requires all 66 previously aligned wheels and zero incorrect guides for each hint. It records the remaining eight misses by photo and wheel index so an improvement in one photo cannot mask a regression in another. It also checks that the detected hubs, rims and angles stay fixed across hints.
 
 ## Results on this set
 
@@ -25,7 +25,11 @@ A missed wheel has no matching hub. An incorrect result includes an unexpected h
 | Previous detector at `4814f55`, browser | 34 | 40 | 0 |
 | With spoke and projected rim checks, offline | 53 | 21 | 0 |
 | With spoke and projected rim checks, browser | 53 | 21 | 0 |
+| With local contrast and narrow rim checks, offline | 66 | 8 | 0 |
+| With local contrast and narrow rim checks, browser | 66 | 8 | 0 |
 
-The offline run uses a box average for every image. The browser uses the app's web pixel reader, which limits canvas memory for large photos and preserves narrow highlights on smaller ones. Both runs found 21 pairs and 11 single wheels. New matches include both wheels on the dark Acura in `000283`, the Jeep in `012247` and the angled BMW in `002912`. The front wheel in `002911` has a narrow bright lip around dark spokes. The black Corvette in `004513` still needs manual placement.
+The offline run uses a box average for every image. The browser uses the app's web pixel reader, which limits canvas memory for large photos and preserves narrow highlights on smaller ones. Both runs found 30 pairs and six single wheels at each of the four size settings. The six photos without a clear wheel face returned no guides. New matches include both black Corvette rims in `004513`, the rear BMW wheel in `002911`, both dark Jeep wheels in `012248` and the tilted pair in `002018`.
+
+The eight remaining misses include one wheel each in `000046`, `000047`, `000282`, `000535`, `011253` and `011254` and both wheels in `002016`. These include cropped tread, tiny projections, motion blur and reflections that obscure the transition from rim to tire.
 
 These are regression results on photos used during development. They do not estimate accuracy on unseen vehicles. Prefer a clear side view showing the whole tire. Dark rims, strongly foreshortened wheels, low contrast and cropped tread often need manual placement. Use the tilt control to align a slanted rim and verify the outer ring before saving.

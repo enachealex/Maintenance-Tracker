@@ -19,6 +19,14 @@ it('preserves measured centres and scales for both wheels and older single-wheel
   expect(separated([guide, guide])).toBe(false);
 });
 
+it('allows close projected tires only when the guides are clear of one another', () => {
+  const near = { x: 120, y: 150, r: 48, width: 0.34, shear: -0.04 };
+  const far = { x: 166, y: 133, r: 35, width: 0.15 };
+  expect(separated([near, far])).toBe(true);
+  expect(separated([near, { ...far, x: 135 }])).toBe(false);
+  expect(separated([near, { ...far, x: 148, shear: 0.4 }])).toBe(false);
+});
+
 it('keeps a zoom crop inside the photo and uses the ellipse when dragging the outer handle', () => {
   const image = { width: 120, height: 50 };
   const crop = calibrationCrop(image, { ...guide, x: 119 });
