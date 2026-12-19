@@ -80,6 +80,31 @@ it('keeps data in memory when writing an upgrade fails, then retries the same mi
   expect(syncAllReminders).toHaveBeenCalledTimes(1);
 });
 
+it('opens maintenance directly, switches tabs on the same car and clears the selection on back', async () => {
+  const props = (type: string) => root.container.queryAll(node => node.type === type)[0]?.props;
+  await render();
+  expect(props('TabBar')).toBeUndefined();
+  await act(async () => { props('HomeHub').onOpenVehicle('b'); });
+  expect(props('TabBar').active).toBe('maintenance');
+  expect(controls('accessibilityLabel', 'Back to garage').length).toBeGreaterThan(0);
+  await act(async () => { props('TabBar').onSelect('wheels'); });
+  expect(props('TabBar').active).toBe('wheels');
+  expect(props('WheelsTab').selected.id).toBe('b');
+  await act(async () => { props('TabBar').onSelect('maintenance'); });
+  expect(props('TabBar').active).toBe('maintenance');
+  await act(async () => { props('TabBar').onSelect('wheels'); });
+  expect(props('WheelsTab').selected.id).toBe('b');
+  await act(async () => { props('WheelsTab').onBack(); });
+  expect(props('TabBar')).toBeUndefined();
+  await act(async () => { props('HomeHub').onOpenVehicle('a'); });
+  expect(props('TabBar').active).toBe('maintenance');
+  await act(async () => { props('TabBar').onSelect('wheels'); });
+  expect(props('WheelsTab').selected.id).toBe('a');
+  await open('b', 'mileage');
+  expect(props('TabBar').active).toBe('maintenance');
+  expect(field().placeholder).toBe('50000');
+});
+
 it('waits for startup and discards drafts on a notification switch between cars', async () => {
   let resolve!: (raw: string) => void;
   jest.mocked(AsyncStorage.getItem).mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
@@ -106,7 +131,7 @@ it('waits for startup and discards drafts on a notification switch between cars'
 it('retires a vehicle photo only after its removal has been written successfully', async () => {
   const photo = {
     uri: 'idb:car-a', createdAt: new Date().toISOString(), fittedTireSize: '225/45R17',
-    calibration: { imageWidth: 1000, imageHeight: 600, centerX: 250, centerY: 400, pixelsPerInch: 8 },
+    calibration: { imageWidth: 1000, imageHeight: 600, centerX: 250, centerY: 400, pixelsPerInch: 8, widthRatio: 0.32, shear: -0.15 },
   };
   await AsyncStorage.setItem(key, JSON.stringify({ vehicles: [{ ...cars[0], wheels: { builds: [], photo } }] }));
   await render();

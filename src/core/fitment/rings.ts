@@ -171,17 +171,17 @@ function rimScore(image: Plane, e: Ellipse, span: number): number {
 
 // Tighten the sampling band as the fit improves. A lip has to separate
 // metal and rubber in many directions, even between the spokes.
-function fitRim(image: Plane, seed: Rim, precise: boolean): Rim {
+function fitEllipse(
+  image: Plane, seed: Rim, scoreAt: typeof rimScore, steps: number[],
+  minSpan: number, scale = 1.4,
+): Rim {
   let best = seed;
-  const steps = precise
-    ? [0.03, 0.02, 0.01, 0.005]
-    : [0.16, 0.11, 0.08, 0.06, 0.04, 0.025, 0.015, 0.01, 0.005];
   for (const factor of steps) {
     const step = Math.max(0.35, seed.ry * factor);
-    const span = Math.max(0.9, step * 1.4);
-    best = { ...best, score: rimScore(image, best, span) };
+    const span = Math.max(minSpan, step * scale);
+    best = { ...best, score: scoreAt(image, best, span) };
     const test = (e: Ellipse) => {
-      const score = rimScore(image, e, span);
+      const score = scoreAt(image, e, span);
       if (score > best.score) best = { ...e, score };
     };
     const center = best;
@@ -200,6 +200,13 @@ function fitRim(image: Plane, seed: Rim, precise: boolean): Rim {
     for (const shift of [-step, step]) test({ ...aligned, shear: aligned.shear + shift / aligned.ry });
   }
   return best;
+}
+
+function fitRim(image: Plane, seed: Rim, precise: boolean): Rim {
+  const steps = precise
+    ? [0.03, 0.02, 0.01, 0.005]
+    : [0.16, 0.11, 0.08, 0.06, 0.04, 0.025, 0.015, 0.01, 0.005];
+  return fitEllipse(image, seed, rimScore, steps, 0.9);
 }
 
 // Perspective and thin sidewalls can trap a local fit on a single spoke.
@@ -294,12 +301,14 @@ function capRadius(image: Plane, e: Ellipse) {
   return cap;
 }
 
-function measureTire(image: Plane, e: Rim, min: number, max: number, expectedLip?: number): DetectedWheel | undefined {
+type WheelCandidate = DetectedWheel & { hintedRadius?: number };
+
+function measureTire(image: Plane, e: Rim, min: number, max: number, expectedLip?: number): WheelCandidate | undefined {
   const { x, y, rx, ry, shear } = e;
   const widthRatio = rx / ry;
   const room = Math.min(y, image.height - y, Math.min(x, image.width - x) / Math.hypot(widthRatio, shear));
   const limit = Math.min(max, ry * 2.1, room - 1.51);
-  let score = 0, bestFit = 0, radius = 0;
+  let score = 0, bestFit = 0, radius = 0, hintedRadius = 0;
   for (let r = Math.ceil(Math.max(min, ry + 3, ry * 1.1)); r <= limit; r++) {
     const outside = tireEdge(image, e, r);
     // A raised sidewall rib may look like a bright outer edge but goes
@@ -320,6 +329,9 @@ function measureTire(image: Plane, e: Rim, min: number, max: number, expectedLip
     const fit = evidence * (1 - Math.min(0.1, mismatch * 0.4));
     if (fit > bestFit) {
       bestFit = fit;
+      hintedRadius = r;
+    }
+    if (evidence > score) {
       score = evidence;
       radius = r;
     }
@@ -334,16 +346,18 @@ function measureTire(image: Plane, e: Rim, min: number, max: number, expectedLip
       - sample(image, e, ray, (ry + radius) / 2);
   }
   if (face / RAYS < 26) return;
-  return { x, y, r: radius, rimRadius: Math.round(ry), widthRatio, shear, hubRadius: capRadius(image, e), score: e.score * Math.sqrt(score) };
+  return {
+    x, y, r: radius, hintedRadius, rimRadius: Math.round(ry), widthRatio, shear,
+    hubRadius: capRadius(image, e), score: e.score * Math.sqrt(score),
+  };
 }
 
-export function findWheelRings(input: ImageDataLike, expectedLip?: number): DetectedWheel[] {
-  const image = grayscale(input);
+function brightWheels(image: Plane, expectedLip?: number): WheelCandidate[] {
   const side = Math.min(image.width, image.height);
   const long = Math.max(image.width, image.height);
   const min = Math.max(9, Math.round(side * 0.065), Math.round(long * 0.044));
   const max = Math.floor(side * 0.49);
-  const candidates: DetectedWheel[] = [];
+  const candidates: WheelCandidate[] = [];
   const consider = (rim: Rim) => {
     if (rim.score < 0.69 || rim.ry < Math.max(min * 0.55, long * 0.027)) return;
     const wheel = measureTire(image, rim, Math.round(min * 0.8), max, expectedLip);
@@ -382,4 +396,247 @@ export function findWheelRings(input: ImageDataLike, expectedLip?: number): Dete
     }
   }
   return result;
+}
+
+// A dark metal face and the sidewall can have much the same brightness.
+// Normalize local contrast against nearby highlights to reveal spoke edges
+// without amplifying very dark noise. Only run this pass for missing wheels.
+function texture({ pixels: p, width: w }: Plane) {
+  const detail = new Uint8Array(p.length);
+  for (let i = w + 1; i < p.length - w - 1; i++) {
+    if (i % w === 0 || i % w === w - 1) continue;
+    let lo = p[i], hi = p[i];
+    for (let j = i - w; j <= i + w; j += w) {
+      lo = Math.min(lo, p[j - 1], p[j], p[j + 1]);
+      hi = Math.max(hi, p[j - 1], p[j], p[j + 1]);
+    }
+    detail[i] = Math.min(115, (hi - lo) * 165 / (56 + hi * 0.8)) + Math.min(65, p[i] * 0.75);
+  }
+  return detail;
+}
+
+// Scan the lower body for detailed ellipses with a smoother, dark border.
+// The horizontal stride follows the projected width, even at steep angles.
+function textureSeeds(image: Plane, detail: Uint8Array): Rim[] {
+  const { width, height, pixels } = image;
+  const side = Math.min(width, height);
+  const seeds: Rim[] = [];
+  const inner = new Int32Array(16);
+  const outer = new Int32Array(16);
+  const middle = new Int32Array(16);
+  for (let ry = Math.max(8, Math.round(side * 0.046)); ry < side * 0.3; ry *= 1.2) {
+    const step = Math.max(2, Math.round(ry * 0.2));
+    for (const aspect of [0.23, 0.34, 0.47, 0.62, 0.8, 0.98]) {
+      const rx = aspect * ry;
+      if (rx < 3) continue;
+      const across = Math.max(2, Math.round(rx * 0.3));
+      for (let i = 0; i < 16; i++) {
+        const { x, y } = rays[i * 3];
+        const offset = (s: number) => Math.round(ry * y * s) * width + Math.round(rx * x * s);
+        inner[i] = offset(0.78);
+        middle[i] = offset(0.98);
+        outer[i] = offset(1.16);
+      }
+      const mx = Math.ceil(rx * 1.16), my = Math.ceil(ry * 1.16);
+      for (let y = Math.max(my, Math.round(height * 0.46)); y < height - my; y += step) {
+        for (let x = mx; x < width - mx; x += across) {
+          const j = y * width + x;
+          let score = 0, quiet = 0;
+          for (let k = 0; k < 16; k++) {
+            const out = j + outer[k];
+            const rubber = pixels[out];
+            if (detail[out] < 88 && rubber < 130) quiet++;
+            score += (detail[j + inner[k]] + detail[j + middle[k]]) / 2
+              - detail[out] - Math.max(0, rubber - 60) * 0.08;
+          }
+          if (quiet >= 6 && score > 140) {
+            seeds.push({ x: x + 0.5, y: y + 0.5, rx, ry, score: score * (quiet + 8) * Math.sqrt(ry), shear: 0 });
+          }
+        }
+      }
+    }
+  }
+  seeds.sort((a, b) => b.score - a.score);
+  const selected: Rim[] = [];
+  for (const p of seeds) {
+    const distinct = selected.every(q =>
+      Math.abs(q.x - p.x) > Math.max(p.rx, q.rx) * 0.4 ||
+      Math.abs(q.y - p.y) > Math.max(p.ry, q.ry) * 0.37 ||
+      Math.min(p.ry, q.ry) < Math.max(p.ry, q.ry) * 0.71);
+    if (distinct) selected.push(p);
+    if (selected.length === 28) break;
+  }
+  return selected;
+}
+
+function fitsInImage(image: Plane, e: Ellipse, margin: number) {
+  const { x, y, rx, ry, shear } = e;
+  if (rx < Math.max(3, ry * 0.14) || rx > ry * 1.06 || ry < 6 || Math.abs(shear) > 0.5) return false;
+  return Math.min(x, image.width - x) > Math.hypot(rx, shear * ry) * (1 + margin / ry) &&
+    Math.min(y, image.height - y) > ry + margin;
+}
+
+function spokeEdge(detail: Plane, e: Ellipse, span: number) {
+  if (!fitsInImage(detail, e, span)) return 0;
+  const gap = span / e.ry;
+  let sum = 0, support = 0;
+  for (const ray of rays) {
+    const near = sample(detail, e, ray, e.ry * (1 - gap));
+    const mid = sample(detail, e, ray, e.ry);
+    const far = sample(detail, e, ray, e.ry * (1 + gap));
+    const diff = (near + mid * 2) / 3 - far;
+    sum += Math.max(-55, Math.min(80, diff));
+    if (diff > 17) support++;
+  }
+  return (sum / RAYS + support) / 128;
+}
+
+function lipEdge(image: Plane, e: Ellipse, gap: number) {
+  if (!fitsInImage(image, e, gap)) return 0;
+  let sum = 0;
+  for (const ray of rays) {
+    const near = sample(image, e, ray, e.ry - gap);
+    const mid = sample(image, e, ray, e.ry - 0.45);
+    const far = sample(image, e, ray, e.ry + gap);
+    const contrast = (Math.max(near, mid) - far) / (0.42 * far + 14);
+    sum += Math.max(-0.6, Math.min(1, contrast)) - Math.max(0, far - 95) / 250;
+  }
+  return sum / RAYS;
+}
+
+// Spokes alternate around the hub but continue in the radial direction.
+// Reject empty chrome rings and reflections even if the outline fits.
+function spokeScore(image: Plane, detail: Plane, e: Rim) {
+  if (!fitsInImage(image, e, 2)) return 0;
+  let tangent = 0, radial = 0, inside = 0, rubber = 0;
+  for (let i = 0; i < RAYS; i++) {
+    const ray = rays[i];
+    const a = sample(image, e, ray, e.ry * 0.56);
+    const b = sample(image, e, ray, e.ry * 0.7);
+    const c = sample(image, e, ray, e.ry * 0.84);
+    const adj = sample(image, e, rays[(i + 1) % RAYS], e.ry * 0.7);
+    tangent += Math.abs(adj - b) / (20 + b + adj);
+    radial += Math.abs(a - c) / (20 + a + c);
+    inside += sample(detail, e, ray, e.ry * 0.7);
+    rubber += sample(image, e, ray, e.ry + 2);
+  }
+  // An almost continuous chrome lip can enclose a very dark face.
+  // Still require variation across spokes to rule out a hollow ring.
+  const chrome = e.score > 0.97 && e.rx / e.ry < 0.5 && tangent / RAYS > 0.12;
+  if (inside / RAYS < (chrome ? 38 : 72) || rubber / RAYS > 90 || tangent / RAYS < 0.08) return 0;
+  return e.score + Math.max(0, tangent - radial) / RAYS + tangent / RAYS * 0.2;
+}
+
+// In oblique views the tread extends beside the rim. Put more weight on
+// the contact patch and check the rubber away from the metal highlight.
+function projectedTire(image: Plane, e: Rim) {
+  const { x, y, rx, ry, shear } = e;
+  const widthRatio = rx / ry;
+  const room = Math.min(y, image.height - y, Math.min(x, image.width - x) / Math.hypot(widthRatio, shear));
+  const limit = Math.min(ry * 1.8, room - 1.6);
+  let score = 0, radius = 0;
+  for (let r = Math.ceil(Math.max(ry * 1.11, ry + 3)); r <= limit; r++) {
+    let ground = 0, inside = 0, edge = 0, bright = 0;
+    for (const ray of rays) {
+      const inner = sample(image, e, ray, r - 1.5);
+      const outer = sample(image, e, ray, r + 1.5);
+      const mid = sample(image, e, ray, ry + (r - ry) * 0.7);
+      const diff = outer - inner;
+      const contrast = Math.min(1, Math.max(0, (Math.abs(diff) - 3) / 20));
+      edge += contrast * (ray.y > 0 ? 1 : 0.4);
+      if (ray.y > 0.91 && diff > 0) ground += contrast;
+      if (mid > 130) bright++;
+      inside += mid;
+    }
+    if (bright > RAYS * 0.33) continue;
+    const angular = (edge + ground * 3) / RAYS * (1 - inside / RAYS / 200);
+    const evidence = angular * (1 - Math.min(0.6, Math.abs(ry / r - 0.76) * 3.5));
+    if (evidence > score) {
+      radius = r;
+      score = evidence;
+    }
+  }
+  return { x, y, widthRatio, shear, r: radius, rimRadius: Math.round(ry), score };
+}
+
+function projectedRims(image: Plane, detail: Plane, seed: Rim, long: number): Rim[] {
+  const coarse = [0.16, 0.13, 0.1, 0.08, 0.06, 0.04, 0.025, 0.015, 0.01];
+  const fine = [0.072, 0.045, 0.032, 0.02, 0.011];
+  const fitLip = (rim: Rim, steps = coarse) => fitEllipse(image, rim, lipEdge, steps, 1.5);
+  // A textured boundary may be the spokes, the lip or a raised sidewall.
+  // Fit the real grayscale edge from each starting point before scoring.
+  const spokes = fitEllipse(detail, seed, spokeEdge, coarse, 2.5, 1.6);
+  const rims = [
+    fitLip(spokes, fine), fitLip(seed),
+    fitLip({ ...seed, rx: seed.rx * 0.85, ry: seed.ry * 0.84 }),
+  ];
+  if (seed.rx < seed.ry * 0.58) {
+    for (const shear of [-0.14, 0.14]) rims.push(fitLip({ ...seed, shear }));
+  }
+  // When highlights on one side pull the ellipse away from the hub,
+  // retry a smaller rim against each side of the original ellipse.
+  const strongest = rims.reduce((best, e) => e.score > best.score ? e : best);
+  if (strongest.score > 0.58) {
+    const step = strongest.ry * 0.1;
+    for (const dy of [-step, step]) {
+      rims.push(fitLip({ ...strongest, y: strongest.y + dy, ry: strongest.ry - step }, fine));
+    }
+  }
+  // For a thin highlight on a narrow, dark wheel the seed can land
+  // one search step off center. Check the rim at those offsets.
+  if (seed.rx < seed.ry * 0.5 && seed.ry >= long * 0.06) {
+    const ry = seed.ry * 0.88;
+    for (const shear of [-0.16, 0, 0.16]) {
+      const guess = { ...seed, rx: ry * 0.45, ry, shear };
+      const rough = fitEllipse(image, guess, lipEdge, [0.11], 2, 0.4);
+      if (rough.score >= 0.64) rims.push(fitLip(rough, fine));
+    }
+  }
+  return rims;
+}
+
+function compatibleWheels(a: DetectedWheel, b: DetectedWheel) {
+  const largest = Math.max(a.r, b.r);
+  return Math.abs(a.x - b.x) >= 1.25 * (a.r + b.r) && Math.abs(a.y - b.y) <= 1.55 * largest &&
+    Math.min(a.r, b.r) >= largest * 0.49 && Math.abs(a.rimRadius / a.r - b.rimRadius / b.r) <= 0.18;
+}
+
+function addProjectedWheels(image: Plane, found: WheelCandidate[]) {
+  const detail = { ...image, pixels: texture(image) };
+  const candidates: DetectedWheel[] = [];
+  const long = Math.max(image.width, image.height);
+  for (const seed of textureSeeds(image, detail.pixels)) {
+    if (seed.ry < long * 0.031 || found.some(w => Math.abs(w.x - seed.x) < 1.5 * w.r)) continue;
+    for (const e of projectedRims(image, detail, seed, long)) {
+      if (e.ry < Math.max(11, long * 0.037) || e.rx < Math.max(4, e.ry * 0.2) ||
+          e.score < 0.76 || e.y < image.height * 0.5) continue;
+      const quality = spokeScore(image, detail, e);
+      if (quality < 0.9) continue;
+      const tire = projectedTire(image, e);
+      if (tire.score < 0.23) continue;
+      candidates.push({ ...tire, score: quality + tire.score * 0.3, hubRadius: capRadius(image, e) });
+    }
+  }
+  // Keep all strong original matches. An extra guide has to agree with
+  // the first wheel's size and position as well as having its own edges.
+  candidates.sort((a, b) => b.score - a.score);
+  for (const wheel of candidates) {
+    if (found.length && !compatibleWheels(found[0], wheel)) continue;
+    found.push(wheel);
+    if (found.length === 2) break;
+  }
+}
+
+export function findWheelRings(input: ImageDataLike, expectedLip?: number): DetectedWheel[] {
+  const image = grayscale(input);
+  const found = brightWheels(image, expectedLip);
+  if (found.length < 2) addProjectedWheels(image, found);
+  // Select the hubs and rims entirely from the photo. An entered size
+  // may only break a near tie between two nearby outer tire edges.
+  return found.sort((a, b) => a.x - b.x).map(({ hintedRadius, ...wheel }) => {
+    if (hintedRadius && Math.abs(hintedRadius - wheel.r) <= Math.max(1, wheel.r * 0.05)) {
+      wheel.r = hintedRadius;
+    }
+    return wheel;
+  });
 }

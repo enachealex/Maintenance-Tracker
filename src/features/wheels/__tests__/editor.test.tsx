@@ -27,7 +27,7 @@ const car = newVehicleRecord({ id: 'a',
   wheels: { placardTireSize: '225/45R17', builds: [], photo },
 });
 const props = {
-  vehicles: [car], selectedId: 'a', onSelectVehicle: jest.fn(), onBack: jest.fn(), onAddVehicle: jest.fn(),
+  selected: car, onBack: jest.fn(),
   onSetPhoto: jest.fn(), onSetPlacardSize: jest.fn(), onSetFittedSize: jest.fn(), onAddBuild: jest.fn(),
   onRemoveBuild: jest.fn(), onTrackBuild: jest.fn(),
 };

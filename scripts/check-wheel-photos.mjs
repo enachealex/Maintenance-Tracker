@@ -1,5 +1,6 @@
 // Run with Node 22.18+ and the original JPEGs in a local folder.
 // No network requests, uploads or photo files in the application bundle.
+import { deepStrictEqual } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import jpeg from 'jpeg-js';
@@ -16,21 +17,31 @@ const cases = photos.map(([id, , expected]) => {
   return { id, image: averagePixels(original, 480), expected };
 });
 
+// Protect the original side views plus dark and steeply angled pairs.
+const requiredPairs = new Set([
+  'corolla', 'bmw', 'pickup', 'wrangler', '000283', '004512', '012247', '002912', '013803',
+]);
+
+const measured = new Map();
 for (const hint of [undefined, 0.6, 0.7, 0.8]) {
   let matched = 0, missed = 0, errors = 0;
   for (const { id, image, expected } of cases) {
-    const result = compare(expected, findWheelRings(image, hint));
+    const hits = findWheelRings(image, hint);
+    const geometry = hits.map(w => [w.x, w.y, w.rimRadius, w.widthRatio, w.shear, w.hubRadius]);
+    if (hint === undefined) measured.set(id, geometry);
+    else deepStrictEqual(geometry, measured.get(id), `${id} changed hub or rim with size hint ${hint}`);
+    const result = compare(expected, hits);
     matched += result.matched;
     missed += result.missed;
     errors += result.errors.length;
     if (hint === undefined || result.errors.length) {
       console.log(id, `${result.matched}/${expected.length}`, ...result.errors);
     }
-    if (['corolla', 'bmw', 'pickup', 'wrangler'].includes(id) && result.matched < 2) {
+    if (requiredPairs.has(id) && result.matched < 2) {
       console.error(`${id} needs both wheels aligned`);
       process.exitCode = 1;
     }
   }
   console.log(`Lip hint ${hint ?? 'none'} — ${matched} aligned, ${missed} missed, ${errors} incorrect`);
-  if (errors || matched < 30) process.exitCode = 1;
+  if (errors || matched < 53) process.exitCode = 1;
 }

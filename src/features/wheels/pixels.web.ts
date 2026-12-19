@@ -53,8 +53,9 @@ export async function readImagePixels(uri: string, maxEdge: number): Promise<Pix
     const width = Math.max(1, Math.round(naturalWidth * scale));
     const height = Math.max(1, Math.round(naturalHeight * scale));
     const canvas = document.createElement('canvas');
-    // Bound canvas memory for full-resolution phone photos.
-    const average = scale < 1 && scale >= 0.5;
+    // Keep the source pixels for medium-sized photos so thin spokes are
+    // not blurred away. Bound the full-size canvas to about 1.5 MP.
+    const average = scale < 1 && scale >= 1 / 3 && naturalWidth * naturalHeight <= 1_500_000;
     canvas.width = average ? naturalWidth : width;
     canvas.height = average ? naturalHeight : height;
     const ctx = canvas.getContext('2d');

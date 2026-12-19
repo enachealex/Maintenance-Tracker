@@ -8,7 +8,7 @@ export type Guide = Point & { r: number; width: number; shear?: number; lip?: nu
 /** Preserve measurements in the original image, including downsampling roundoff. */
 export function detectedGuide(hit: DetectedWheel, sx: number, sy: number): Guide {
   return {
-    x: hit.x * sx, y: hit.y * sy, r: hit.r * sy, width: clamp(hit.widthRatio * sx / sy, 0.5, 1.1),
+    x: hit.x * sx, y: hit.y * sy, r: hit.r * sy, width: clamp(hit.widthRatio * sx / sy, 0.2, 1.1),
     shear: hit.shear ? clamp(hit.shear * sx / sy, -0.5, 0.5) : undefined,
     lip: hit.rimRadius / hit.r, hub: hit.hubRadius ? hit.hubRadius / hit.r : undefined,
   };
@@ -73,7 +73,7 @@ export function adjustGuide(g: Guide, patch: Partial<Guide>, width: number, heig
   return {
     x: clamp(next.x, 0, width), y: clamp(next.y, 0, height),
     r: radius,
-    width: clamp(next.width, 0.5, 1.1),
+    width: clamp(next.width, 0.2, 1.1),
     shear: next.shear === undefined ? undefined : clamp(next.shear, -0.5, 0.5),
     // Editing the rubber boundary should leave measured metal edges in place.
     lip: next.lip === undefined ? undefined : clamp(next.lip * ratio, 0.35, 0.96),

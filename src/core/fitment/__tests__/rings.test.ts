@@ -52,6 +52,28 @@ it.each([[1, 213, 12], [0.85, 213, 15], [1, 80, 20]])(
   },
 );
 
+it('keeps narrow dark rims aligned through detection, editing and saving', () => {
+  const wheels = [
+    { x: 88, y: 168, tire: 44, rim: 31, aspect: 0.38, shear: -0.12, face: 80 },
+    { x: 307, y: 165, tire: 43, rim: 30, aspect: 0.38, shear: 0.12, face: 80 },
+  ];
+  const hits = detectWheels(scene(wheels, 8));
+  expect(hits).toHaveLength(2);
+  const size = parseTireSize('225/45R17')!;
+  wheels.forEach((wheel, index) => {
+    const hit = hits[index];
+    expect(Math.hypot(hit.x - wheel.x, hit.y - wheel.y)).toBeLessThan(2);
+    expect(Math.abs(hit.r - wheel.tire)).toBeLessThanOrEqual(2);
+    expect(Math.abs(hit.rimRadius - wheel.rim)).toBeLessThanOrEqual(1);
+    expect(Math.abs(hit.widthRatio - wheel.aspect)).toBeLessThan(0.04);
+    expect(Math.abs(hit.shear! - wheel.shear)).toBeLessThan(0.04);
+    const guide = adjustGuide(detectedGuide(hit, 2, 2), { x: 250 }, 800, 470);
+    const saved = placement(guide, size);
+    expect(toGuide(saved, size).width).toBeCloseTo(hit.widthRatio);
+    expect(wheelMapping(saved, size, size, 1).aspect).toBeCloseTo(hit.widthRatio);
+  });
+});
+
 it('fits a slanted rim and measures the tire on the same axis', () => {
   const wheel = { x: 96, y: 164, tire: 48, rim: 32, aspect: 0.8, shear: -0.2, face: 190 };
   const [hit] = detectWheels(scene([wheel], 8));
@@ -61,11 +83,11 @@ it('fits a slanted rim and measures the tire on the same axis', () => {
   expect(Math.abs(hit.shear! - wheel.shear)).toBeLessThan(0.05);
 });
 
-it('ignores chrome outline badges with empty dark interiors', () => {
+it.each([1, 0.38])('ignores hollow chrome badges at projected width %f', (aspect) => {
   const image = scene([], 0);
   for (let y = 0; y < image.height; y++) {
     for (let x = 0; x < image.width; x++) {
-      const r = Math.min(Math.hypot(x - 130, y - 140), Math.hypot(x - 270, y - 140));
+      const r = Math.min(Math.hypot((x - 130) / aspect, y - 140), Math.hypot((x - 270) / aspect, y - 140));
       if (r > 27) continue;
       const i = 4 * (y * image.width + x);
       image.data.fill(r >= 16 && r <= 19 ? 210 : 21, i, i + 3);

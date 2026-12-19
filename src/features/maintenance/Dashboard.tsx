@@ -146,6 +146,8 @@ export default function Dashboard({
     <Screen topPadding={56}>
       <Pressable
         onPress={onBack}
+        accessibilityRole="button"
+        accessibilityLabel="Back to garage"
         hitSlop={8}
         style={({ pressed }) => [styles.backButton, pressed && { opacity: 0.7 }]}
       >

@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Linking, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Button, Card, Screen } from '../../components/ui';
 import { colors, spacing } from '../../theme';
 import { VehicleRecord, VehiclePhoto } from '../../core/types';
-import VehicleList from '../../shell/VehicleList';
 import { vehicleName } from '../maintenance/logic';
 import { compareFitment, parseTireSize } from '../../core/fitment';
 import { lookupOemTireSize } from '../../core/oemTires';
@@ -17,19 +16,9 @@ import CalibrateScreen from './CalibrateScreen';
 import { usePhotoUri } from './usePhotoUri';
 import { persistVehiclePhoto } from '../../core/photoStore';
 
-/**
- * Tires tab: pick a vehicle, calibrate one photo of it, then try tire sizes.
- *
- * v1 answers "what size should I shop for", so it renders size and proportion
- * on the user's own car. Offset is computed and reported numerically but not
- * drawn — a square-on view would be lying if it tried (§4a).
- */
 export default function WheelsTab({
-  vehicles,
-  selectedId,
-  onSelectVehicle,
+  selected,
   onBack,
-  onAddVehicle,
   onSetPhoto,
   onSetPlacardSize,
   onSetFittedSize,
@@ -37,12 +26,8 @@ export default function WheelsTab({
   onRemoveBuild,
   onTrackBuild,
 }: {
-  vehicles: VehicleRecord[];
-  selectedId?: string;
-  onSelectVehicle: (id: string) => void;
-  /** Back out of the selected vehicle to the Tires vehicle picker. */
+  selected: VehicleRecord;
   onBack: () => void;
-  onAddVehicle: () => void;
   onSetPhoto: (vehicleId: string, photo: VehiclePhoto) => void;
   onSetPlacardSize: (vehicleId: string, size: string) => void;
   /** Edit the current size; recalibrates the render from the traced circle. */
@@ -53,9 +38,6 @@ export default function WheelsTab({
   onTrackBuild: (vehicleId: string, tireSize: string) => void;
 }) {
   const { width: winWidth } = useWindowDimensions();
-  const wide = winWidth >= 768;
-  const selected = selectedId ? vehicles.find((v) => v.id === selectedId) : undefined;
-
   const [calibrating, setCalibrating] = useState(false);
   const [proposed, setCandidate] = useState('');
   const [before, setBefore] = useState(false);
@@ -64,13 +46,12 @@ export default function WheelsTab({
   const [sizeDraft, setSizeDraft] = useState('');
   const [factoryDraft, setFactoryDraft] = useState('');
   const [failedUri, setFailedUri] = useState<string>();
-  const photo = selected?.wheels?.photo;
+  const photo = selected.wheels?.photo;
   const url = usePhotoUri(photo?.uri);
   const onPreviewError = useCallback(() => setFailedUri(photo?.uri), [photo?.uri]);
   const missing = !!photo && (url === null || failedUri === photo.uri);
   const [availableWidth, setAvailableWidth] = useState<number>();
   const setProposed = (size: string) => { setCandidate(size); setBefore(false); };
-  const [switching, setSwitching] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const previewRef = useRef<React.ComponentRef<typeof View>>(null);
 
@@ -83,35 +64,12 @@ export default function WheelsTab({
   // the curated fitment table. A suggestion to edit, never a lock — the
   // field stays editable and the hint points at the door placard.
   useEffect(() => {
-    if (!selected || wheelsOf(selected).placardTireSize) return;
+    if (wheelsOf(selected).placardTireSize) return;
     const oem = lookupOemTireSize(selected.vehicle);
     if (oem) onSetPlacardSize(selected.id, oem);
     // Re-running on data changes would fight the user clearing the field.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId]);
-
-  if (!selected) {
-    return (
-      <Screen>
-        <Text style={[styles.h1, wide && styles.centered]}>🛞 Tires</Text>
-        <Text style={[styles.sub, wide && styles.centered]}>
-          Pick a vehicle to see how a different tire size would look on it.
-        </Text>
-        <VehicleList
-          vehicles={vehicles}
-          emptyText="Add a vehicle first — the visualizer works from your garage."
-          showDue={false}
-          onOpenVehicle={onSelectVehicle}
-        />
-        {vehicles.length === 0 && (
-          <View style={wide && styles.centerRow}>
-            <Button title="＋ Add vehicle" onPress={onAddVehicle} />
-          </View>
-        )}
-        <View style={{ height: spacing.xl }} />
-      </Screen>
-    );
-  }
+  }, [selected.id]);
 
   const wheels = wheelsOf(selected);
   const fitted = fittedSizeOf(selected);
@@ -159,68 +117,21 @@ export default function WheelsTab({
       ? compareFitment({ oeTire: baselineSize, proposedTire: compareTarget })
       : null;
 
-  const others = vehicles.filter((v) => v.id !== selected.id);
-
   return (
     <Screen topPadding={56}>
       <Pressable
         onPress={onBack}
         hitSlop={8}
         accessibilityRole="button"
-        accessibilityLabel="Back to vehicle list"
+        accessibilityLabel="Back to garage"
         style={({ pressed }) => [styles.backButton, pressed && { opacity: 0.7 }]}
       >
         <Text style={styles.backArrow}>‹</Text>
-        <Text style={styles.backText}>Vehicles</Text>
+        <Text style={styles.backText}>Garage</Text>
       </Pressable>
 
-      <View style={[styles.row, { marginBottom: 12, alignItems: 'center' }]}>
-        <Text style={[styles.h1, { flex: 1 }]}>{vehicleName(selected)}</Text>
-        {others.length > 0 && (
-          <Button title="Switch" variant="ghost" size="compact" onPress={() => setSwitching(true)} />
-        )}
-      </View>
-
-      {/* Vehicle switcher: a sheet over the current screen, so changing cars
-          never bounces the user back out to the picker menu. */}
-      <Modal
-        visible={switching}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSwitching(false)}
-      >
-        <Pressable style={styles.modalOverlay} onPress={() => setSwitching(false)}>
-          <Pressable style={styles.modalSheet} onPress={() => {}}>
-            <Text style={styles.modalTitle}>Change vehicle</Text>
-            <ScrollView style={styles.modalList}>
-              {others.length === 0 ? (
-                <Text style={styles.modalEmpty}>
-                  No other vehicles in your garage yet.
-                </Text>
-              ) : (
-                others.map((v) => (
-                  <Pressable
-                    key={v.id}
-                    onPress={() => {
-                      setSwitching(false);
-                      onSelectVehicle(v.id);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Switch to ${vehicleName(v)}`}
-                    style={({ pressed }) => [styles.modalRow, pressed && { opacity: 0.6 }]}
-                  >
-                    <Text style={styles.modalRowName}>{vehicleName(v)}</Text>
-                    <Text style={styles.modalRowMeta}>
-                      {v.vehicle.trim} · {v.vehicle.engine}
-                    </Text>
-                  </Pressable>
-                ))
-              )}
-            </ScrollView>
-            <Button title="Cancel" variant="ghost" onPress={() => setSwitching(false)} />
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <Text style={styles.h1}>{vehicleName(selected)}</Text>
+      <Text style={styles.sub}>{selected.vehicle.trim} · {selected.vehicle.engine}</Text>
 
       {!ready ? (
         <Card style={styles.setupCard}>
@@ -472,36 +383,8 @@ const styles = StyleSheet.create({
   },
   backArrow: { color: colors.accent, fontSize: 22, fontWeight: '800', lineHeight: 22 },
   backText: { color: colors.accent, fontSize: 16, fontWeight: '700' },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    justifyContent: 'center',
-    padding: spacing.lg,
-  },
-  modalSheet: {
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    borderRadius: 16,
-    padding: spacing.lg,
-    maxHeight: '70%',
-    width: '100%',
-    maxWidth: 480,
-    alignSelf: 'center',
-  },
-  modalTitle: { color: colors.text, fontSize: 18, fontWeight: '800', marginBottom: spacing.sm },
-  modalList: { flexGrow: 0, marginBottom: spacing.sm },
-  modalEmpty: { color: colors.textDim, fontSize: 14, paddingVertical: spacing.md },
-  modalRow: {
-    paddingVertical: spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.cardBorder,
-  },
-  modalRowName: { color: colors.text, fontSize: 16, fontWeight: '800' },
-  modalRowMeta: { color: colors.textDim, fontSize: 13, marginTop: 2 },
   h1: { color: colors.text, fontSize: 28, fontWeight: '800', marginBottom: spacing.xs },
   sub: { color: colors.textDim, fontSize: 15, marginBottom: spacing.lg },
-  centered: { textAlign: 'center' },
   centerRow: { alignItems: 'center' },
   setupCard: { marginTop: spacing.md, gap: spacing.sm },
   setupTitle: { color: colors.text, fontSize: 16, fontWeight: '800' },

@@ -14,14 +14,14 @@ npm run web
 
 ## Garage and maintenance
 
-Home shows your vehicles and due counts. Maintenance lets you set up a vehicle, enter mileage, record a service, correct the last reading, and add custom items. Vehicle setup uses NHTSA and EPA lookups and allows manual trim and engine entry. Lookups need a network connection.
+My Garage shows your vehicles and due counts. Select a vehicle to open **Maintenance**. The **Maintenance** and **Tires** tabs stay on that vehicle. Use **Garage** to choose another one. Maintenance lets you set up a vehicle, enter mileage, record a service, correct the last reading, and add custom items. Vehicle setup uses NHTSA and EPA lookups and allows manual trim and engine entry. Lookups need a network connection.
 
 The [default checklist](src/features/maintenance/schedule.ts) is generic. Choosing a vehicle does not load its manufacturer's service schedule. Items become due at the mileage interval or the time interval, whichever comes first. The warning window is 10% of the mileage interval up to 500 miles, or 14 days before a dated service falls due. Initial mileage estimates have no date. A dated completion starts the time calculation.
 
 ## Tires
 
-1. Open **Tires**, choose a vehicle and add a level side photo. Include the entire wheel and keep the hubs visible.
-2. The app scans the photo locally for hub centers and separate rim and tire edges. The amber ring marks the rim, the green ring marks the tire and a dot marks the hub center. On saved photos, open **Align** and tap **Auto-detect** to rescan. Check the guides before saving. To place a wheel manually, tap the hub and then the outside edge. Each wheel has its own scale. Drag the hub or edge and use **Zoom in** for precise adjustments. Match the inner ring to the rim lip. Adjust **Photo angle** for mild horizontal foreshortening.
+1. Choose a vehicle, open **Tires** and add a level side photo. Include the entire wheel and keep the hubs visible.
+2. The app scans the photo locally for hub centers and separate rim and tire edges. The amber ring marks the rim, the green ring marks the tire and a dot marks the hub center. On saved photos, open **Align** and tap **Auto-detect** to rescan. Check the guides before saving. To place a wheel manually, tap the hub and then the outside edge. Each wheel has its own scale. Drag the hub or edge and use **Zoom in** for precise adjustments. Match the inner ring to the rim lip. Use **Photo angle** to match the apparent width and **Wheel tilt** to line up slanted rims.
 3. Confirm the size printed on the tire in the photo. The factory size is an editable comparison baseline. **Edit sizes** keeps drafts separate until you save.
 4. Use **Wheel** to change the rim diameter. **Auto sidewall** adjusts the tire size to keep overall height close, rounding metric aspect ratios to five-point steps. Turn it off to keep the sidewall height as the wheel changes. **Tire height** grows or shrinks the rubber while keeping the same wheel. The sizes are estimates and availability varies.
 5. Try a size, toggle **Original** and **Preview**, or inspect either wheel on web. Save a build, share an image or add rotation tracking. **Align** reopens the existing photo.
@@ -30,7 +30,7 @@ The web preview and shared image resize the photographed wheel face and sidewall
 
 ## Storage and backups
 
-Garage records live in AsyncStorage under `maintenance-tracker/v1`. Export a backup from Home before moving devices or clearing site data. Web downloads JSON. Native shares JSON text that can be saved as a file. Restore reads a file, validates the entire garage and asks before replacing it.
+Garage records live in AsyncStorage under `maintenance-tracker/v1`. Export a backup from My Garage before moving devices or clearing site data. Web downloads JSON. Native shares JSON text that can be saved as a file. Restore reads a file, validates the entire garage and asks before replacing it.
 
 **Photos stay on the device.** The backup includes saved builds, alignment and local photo references. Keep separate copies of the original photos. If a photo is missing after restore, use **Reattach photo** and confirm alignment. Web stores photo bytes in IndexedDB. Native stores them in the app's document directory. Replacing a photo or removing its vehicle retires the old photo after the garage save succeeds.
 
@@ -41,7 +41,7 @@ If loading fails, retry or restore a known good backup. A failed save shows an u
 Set mileage and maintenance frequencies separately for each vehicle. A notification opens the relevant car. Delivery depends on device permissions, operating system limits and browser support.
 
 - **Native** uses [Expo notifications](src/notifications.ts). Due tasks use repeating triggers. A dated upcoming task gets a warning and a follow-up, plus a reminder at the first cadence on or after the due date if needed. Mileage prompts use the last update as their anchor. Reopening the app reconciles pending notifications and renews one-shot schedules.
-- **Web and installed PWA** register the [service worker](public/sw.js) independently of notifications. Revisit online once under service worker control to cache the app shell. Enable reminders from Home. The browser caches a snapshot of due counts, future warning dates and mileage timing. Periodic Background Sync runs where supported, on the browser's schedule.
+- **Web and installed PWA** register the [service worker](public/sw.js) independently of notifications. Revisit online once under service worker control to cache the app shell. Enable reminders from My Garage. The browser caches a snapshot of due counts, future warning dates and mileage timing. Periodic Background Sync runs where supported, on the browser's schedule.
 - **Optional Web Push** uses a [separate Cloudflare Worker](push-worker/README.md) configured in [pushConfig.ts](src/pushConfig.ts). It receives the browser subscription and wake times with intervals. Vehicle identifiers, readings, service details and photos stay local. The Worker checks schedules daily at 15:00 UTC. A push requires a visible notification, so a stale wake can produce a neutral message. Test reminder checks local display only.
 
 ## Checks and release
@@ -61,7 +61,7 @@ npx expo export --platform all
 
 ## Code map
 
-- [App.tsx](App.tsx) and [shell](src/shell) handle navigation, notification taps and the vehicle chooser.
+- [App.tsx](App.tsx) and [shell](src/shell) handle navigation, notification taps and the garage.
 - [Core](src/core) contains storage, backups, photo stores, fitment calculations and vehicle lookup clients.
 - [Maintenance](src/features/maintenance) contains setup, due calculations, cadence and the checklist.
 - [Wheels](src/features/wheels) contains calibration, previews, size editing, builds and sharing.

@@ -25,11 +25,10 @@ import {
 } from './src/webNotifications';
 import { setupWebViewport } from './src/webViewport';
 import { colors } from './src/theme';
-import { Nav, parentOf, TabKey, tabOf } from './src/shell/nav';
+import { Nav, openVehicle, parentOf } from './src/shell/nav';
 import TabBar from './src/shell/TabBar';
 import HomeHub from './src/shell/HomeHub';
 import FeatureBoundary from './src/shell/FeatureBoundary';
-import MaintenanceTab from './src/features/maintenance/MaintenanceTab';
 import WheelsTab from './src/features/wheels/WheelsTab';
 import { addBuild, removeBuild, setFittedSize, setPhoto, setPlacardSize } from './src/features/wheels/logic';
 import VehicleSetup from './src/features/maintenance/VehicleSetup';
@@ -105,7 +104,7 @@ export default function App() {
     const open = (tap: { vehicleId: string; editMileage: boolean }) => {
       if (!dataRef.current) pending.current = tap;
       else if (dataRef.current.vehicles.some((v) => v.id === tap.vehicleId)) {
-        go({ screen: 'vehicle', id: tap.vehicleId, editMileage: tap.editMileage, from: 'maintenance' });
+        go(openVehicle(tap.vehicleId, tap.editMileage));
       }
     };
     const native = addNotificationResponseListener(({ vehicleId, kind }) =>
@@ -119,7 +118,7 @@ export default function App() {
     const tap = pending.current;
     pending.current = null;
     if (data.vehicles.some((v) => v.id === tap.vehicleId)) {
-      go({ screen: 'vehicle', id: tap.vehicleId, editMileage: tap.editMileage, from: 'maintenance' });
+      go(openVehicle(tap.vehicleId, tap.editMileage));
     }
   }, [data, go]);
 
@@ -221,7 +220,6 @@ export default function App() {
   const handleMileageSetup = (
     vehicle: Vehicle,
     { mileage, oilType, answers }: MileageSetupResult,
-    from: TabKey,
   ) => {
     let rec = newVehicleRecord({
       vehicle,
@@ -245,7 +243,7 @@ export default function App() {
       else rec = setLastDone(rec, item.id, Math.max(0, mileage - Math.round(item.intervalMiles * 0.75)));
     }
     commit({ ...data, vehicles: [...data.vehicles, rec] });
-    go({ screen: 'vehicle', id: rec.id, from });
+    go(openVehicle(rec.id));
   };
 
   const removeVehicle = (id: string) => {
@@ -256,9 +254,8 @@ export default function App() {
   const homeHub = (
     <HomeHub
       vehicles={data.vehicles}
-      onOpenMaintenance={(id) => go({ screen: 'vehicle', id, from: 'maintenance' })}
-      onOpenWheels={(id) => go({ screen: 'wheels', vehicleId: id })}
-      onAddVehicle={() => go({ screen: 'add-vehicle', from: 'home' })}
+      onOpenVehicle={(id) => go(openVehicle(id))}
+      onAddVehicle={() => go({ screen: 'add-vehicle' })}
       onNotificationsEnabled={handleNotificationsEnabled}
       onSendTestReminder={handleSendTestReminder}
       onExportBackup={handleExportBackup}
@@ -266,51 +263,13 @@ export default function App() {
     />
   );
 
-  const goToTab = (tab: TabKey) => {
-    if (tab === 'home') go({ screen: 'home' });
-    else if (tab === 'maintenance') go({ screen: 'maintenance' });
-    else go({ screen: 'wheels' });
-  };
-
+  const selected = nav.screen === 'vehicle' ? data.vehicles.find((v) => v.id === nav.id) : undefined;
   let screen: React.ReactNode;
   switch (nav.screen) {
-    case 'maintenance':
-      screen = (
-        <MaintenanceTab
-          vehicles={data.vehicles}
-          onOpenVehicle={(id) => go({ screen: 'vehicle', id, from: 'maintenance' })}
-          onAddVehicle={() => go({ screen: 'add-vehicle', from: 'maintenance' })}
-        />
-      );
-      break;
-    case 'wheels':
-      screen = (
-        <FeatureBoundary name="Tires">
-        <WheelsTab
-          key={nav.vehicleId ?? 'picker'}
-          vehicles={data.vehicles}
-          selectedId={nav.vehicleId}
-          onSelectVehicle={(id) => go({ screen: 'wheels', vehicleId: id })}
-          onBack={goBack}
-          onAddVehicle={() => go({ screen: 'add-vehicle', from: 'wheels' })}
-          onSetPhoto={(id, photo) => updateVehicle(id, (r) => setPhoto(r, photo))}
-          onSetPlacardSize={(id, size) => updateVehicle(id, (r) => setPlacardSize(r, size))}
-          onSetFittedSize={(id, size) => updateVehicle(id, (r) => setFittedSize(r, size))}
-          onAddBuild={(id, size) => updateVehicle(id, (r) => addBuild(r, size))}
-          onRemoveBuild={(id, buildId) => updateVehicle(id, (r) => removeBuild(r, buildId))}
-          onTrackBuild={(id, size) =>
-            updateVehicle(id, (r) =>
-              addCustomItem(r, { name: `Tires ${size} — rotation`, intervalMiles: 5000, milesAgo: 0 }),
-            )
-          }
-        />
-        </FeatureBoundary>
-      );
-      break;
     case 'add-vehicle':
       screen = (
         <VehicleSetup
-          onDone={(vehicle) => go({ screen: 'add-mileage', vehicle, from: nav.from })}
+          onDone={(vehicle) => go({ screen: 'add-mileage', vehicle })}
           onCancel={data.vehicles.length > 0 ? goBack : undefined}
         />
       );
@@ -319,17 +278,35 @@ export default function App() {
       screen = (
         <MileageSetup
           vehicle={nav.vehicle}
-          onDone={(result) => handleMileageSetup(nav.vehicle, result, nav.from)}
+          onDone={(result) => handleMileageSetup(nav.vehicle, result)}
         />
       );
       break;
     case 'vehicle': {
-      const rec = data.vehicles.find((v) => v.id === nav.id);
+      const rec = selected;
       if (!rec) {
         screen = homeHub;
         break;
       }
-      screen = (
+      screen = nav.tab === 'wheels' ? (
+        <FeatureBoundary name="Tires">
+          <WheelsTab
+            key={rec.id}
+            selected={rec}
+            onBack={goBack}
+            onSetPhoto={(id, photo) => updateVehicle(id, (r) => setPhoto(r, photo))}
+            onSetPlacardSize={(id, size) => updateVehicle(id, (r) => setPlacardSize(r, size))}
+            onSetFittedSize={(id, size) => updateVehicle(id, (r) => setFittedSize(r, size))}
+            onAddBuild={(id, size) => updateVehicle(id, (r) => addBuild(r, size))}
+            onRemoveBuild={(id, buildId) => updateVehicle(id, (r) => removeBuild(r, buildId))}
+            onTrackBuild={(id, size) =>
+              updateVehicle(id, (r) =>
+                addCustomItem(r, { name: `Tires ${size} — rotation`, intervalMiles: 5000, milesAgo: 0 }),
+              )
+            }
+          />
+        </FeatureBoundary>
+      ) : (
         <Dashboard
           key={rec.id}
           rec={rec}
@@ -372,10 +349,6 @@ export default function App() {
 
   return (
     <View style={styles.container}>
-      {/* The tab bar sits below the screen in normal flow, so scrolling
-          content is never hidden behind it. It stays visible on every screen,
-          including pushed ones — tapping a tab from anywhere lands on that
-          tab's root. */}
       <View style={styles.body}>{screen}</View>
       {(unsaved || reminderError) && (
         <View style={{ padding: 12, gap: 8, backgroundColor: colors.warnSoft }}>
@@ -386,7 +359,9 @@ export default function App() {
           <Button title="Retry" size="compact" onPress={unsaved ? retry : () => retryReminders((n) => n + 1)} />
         </View>
       )}
-      <TabBar active={tabOf(nav)} onSelect={goToTab} />
+      {selected && nav.screen === 'vehicle' && (
+        <TabBar active={nav.tab} onSelect={(tab) => go({ screen: 'vehicle', id: selected.id, tab })} />
+      )}
       <StatusBar style="light" />
     </View>
   );

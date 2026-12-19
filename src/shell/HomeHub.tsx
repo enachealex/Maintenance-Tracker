@@ -1,21 +1,15 @@
-import React, { useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import React from 'react';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Button, Screen } from '../components/ui';
 import NotificationPrompt from '../components/NotificationPrompt';
 import { colors, spacing } from '../theme';
-import { dueCount, vehicleName } from '../features/maintenance/logic';
+import { dueCount } from '../features/maintenance/logic';
 import { VehicleRecord } from '../core/types';
 import VehicleList from './VehicleList';
 
-/**
- * The hub. Each vehicle is one entry point into either feature, so the garage
- * — not a feature — is the thing you land on. App-level chrome (reminders,
- * backup) lives here because it belongs to no single tab.
- */
 export default function HomeHub({
   vehicles,
-  onOpenMaintenance,
-  onOpenWheels,
+  onOpenVehicle,
   onAddVehicle,
   onNotificationsEnabled,
   onSendTestReminder,
@@ -23,8 +17,7 @@ export default function HomeHub({
   onImportBackup,
 }: {
   vehicles: VehicleRecord[];
-  onOpenMaintenance: (id: string) => void;
-  onOpenWheels: (id: string) => void;
+  onOpenVehicle: (id: string) => void;
   onAddVehicle: () => void;
   onNotificationsEnabled: () => void;
   onSendTestReminder: () => Promise<boolean>;
@@ -33,19 +26,6 @@ export default function HomeHub({
 }) {
   const totalDue = vehicles.reduce((sum, v) => sum + dueCount(v), 0);
   const wide = useWindowDimensions().width >= 768;
-  // Tapping a vehicle asks which feature to open for it, rather than
-  // silently picking one. Visibility and content are separate state: the
-  // vehicle must stay rendered while the modal fades out, or the sheet
-  // shrinks and jumps mid-close.
-  const [chooserOpen, setChooserOpen] = useState(false);
-  const [chooserVehicle, setChooserVehicle] = useState<VehicleRecord | null>(null);
-
-  const choose = (open: (id: string) => void) => {
-    const id = chooserVehicle!.id;
-    setChooserOpen(false);
-    open(id);
-  };
-
   return (
     <Screen>
       <View style={styles.titleRow}>
@@ -69,44 +49,8 @@ export default function HomeHub({
       <VehicleList
         vehicles={vehicles}
         emptyText="Your garage is empty."
-        onOpenVehicle={(id) => {
-          const rec = vehicles.find((v) => v.id === id);
-          if (rec) {
-            setChooserVehicle(rec);
-            setChooserOpen(true);
-          }
-        }}
+        onOpenVehicle={onOpenVehicle}
       />
-
-      <Modal
-        visible={chooserOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setChooserOpen(false)}
-      >
-        <Pressable style={styles.modalOverlay} onPress={() => setChooserOpen(false)}>
-          <Pressable style={styles.modalSheet} onPress={() => {}}>
-            <Text style={styles.modalTitle}>{chooserVehicle ? vehicleName(chooserVehicle) : ''}</Text>
-            <Pressable
-              onPress={() => choose(onOpenMaintenance)}
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.featureRow, pressed && { opacity: 0.6 }]}
-            >
-              <Text style={styles.featureName}>🔧 Maintenance</Text>
-              <Text style={styles.featureMeta}>Mileage, reminders & service history</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => choose(onOpenWheels)}
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.featureRow, pressed && { opacity: 0.6 }]}
-            >
-              <Text style={styles.featureName}>🛞 Tires</Text>
-              <Text style={styles.featureMeta}>Preview tire sizes on your photo</Text>
-            </Pressable>
-            <Button title="Cancel" variant="ghost" onPress={() => setChooserOpen(false)} />
-          </Pressable>
-        </Pressable>
-      </Modal>
 
       {(vehicles.length > 0 || onImportBackup) && (
         <View style={styles.backupBlock}>
@@ -148,30 +92,4 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: spacing.sm,
   },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    justifyContent: 'center',
-    padding: spacing.lg,
-  },
-  modalSheet: {
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    borderRadius: 16,
-    padding: spacing.lg,
-    width: '100%',
-    maxWidth: 480,
-    alignSelf: 'center',
-  },
-  modalTitle: { color: colors.text, fontSize: 18, fontWeight: '800', marginBottom: spacing.sm },
-  featureRow: {
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    borderRadius: 12,
-    padding: spacing.md,
-    marginBottom: spacing.sm,
-  },
-  featureName: { color: colors.text, fontSize: 17, fontWeight: '800' },
-  featureMeta: { color: colors.textDim, fontSize: 13, marginTop: 2 },
 });

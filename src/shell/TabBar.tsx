@@ -3,11 +3,7 @@ import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors, spacing } from '../theme';
 import { TABS, TabKey } from './nav';
 
-/**
- * Bottom tab bar, shown only on tab roots. It sits in normal flow below the
- * screen rather than floating over it, so scrolling content never hides
- * underneath and no content inset is needed.
- */
+/** Tabs share a vehicle and stay below the scrollable content. */
 export default function TabBar({
   active,
   onSelect,
@@ -16,15 +12,16 @@ export default function TabBar({
   onSelect: (tab: TabKey) => void;
 }) {
   return (
-    <View style={styles.bar}>
+    <View style={styles.bar} accessibilityRole="tablist">
       {TABS.map((tab) => {
         const selected = tab.key === active;
         return (
           <Pressable
             key={tab.key}
-            onPress={() => onSelect(tab.key)}
-            style={({ pressed }) => [styles.tab, pressed && { opacity: 0.6 }]}
-            accessibilityRole="button"
+            onPress={() => { if (!selected) onSelect(tab.key); }}
+            style={({ pressed }) => [styles.tab, selected && styles.activeTab, pressed && { opacity: 0.6 }]}
+            accessibilityRole="tab"
+            aria-selected={selected}
             accessibilityState={{ selected }}
             accessibilityLabel={tab.label}
           >
@@ -45,14 +42,17 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: colors.cardBorder,
     backgroundColor: colors.card,
-    paddingTop: spacing.sm,
     // Clears the home indicator on gesture-nav iPhones without pulling in a
     // safe-area dependency; web handles insets in webViewport.
     paddingBottom: Platform.OS === 'ios' ? spacing.lg : spacing.sm,
   },
-  tab: { flex: 1, alignItems: 'center', gap: 2 },
+  tab: {
+    flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, minHeight: 58,
+    borderTopWidth: 3, borderTopColor: 'transparent',
+  },
+  activeTab: { borderTopColor: colors.accent },
   icon: { fontSize: 20 },
-  label: { fontSize: 11, fontWeight: '700' },
+  label: { fontSize: 13, fontWeight: '700' },
   labelOn: { color: colors.accent },
-  dim: { opacity: 0.55, color: colors.textDim },
+  dim: { color: colors.textDim },
 });
