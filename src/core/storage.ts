@@ -1,3 +1,4 @@
+import { validOptions, validWheel } from './fitment/stance';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppData, VehicleRecord } from './types';
 
@@ -82,10 +83,13 @@ function placement(p: unknown): boolean {
 function validWheels(w: unknown): boolean {
   if (!isObject(w) || !Array.isArray(w.builds) || !uniqueIds(w.builds)) return false;
   if (w.placardTireSize !== undefined && typeof w.placardTireSize !== 'string') return false;
-  if (!w.builds.every((b) => text(b.name) && text(b.tireSize) && date(b.createdAt))) return false;
+  if (!w.builds.every((b) => text(b.name) && text(b.tireSize) && date(b.createdAt) &&
+    (b.options === undefined || validOptions(b.options)))) return false;
   const p = w.photo;
   if (p === undefined) return true;
   if (!isObject(p) || !text(p.uri) || typeof p.fittedTireSize !== 'string' || !date(p.createdAt)) return false;
+  if (p.fittedWheel !== undefined && !validWheel(p.fittedWheel)) return false;
+  if (p.outward !== undefined && p.outward !== -1 && p.outward !== 1) return false;
   const c = p.calibration;
   return isObject(c) && placement(c) && (c.secondWheel === undefined || placement(c.secondWheel)) &&
     [c.imageWidth, c.imageHeight].every(

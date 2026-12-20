@@ -1,5 +1,6 @@
 import React, { act } from 'react';
 import { createRoot, Root } from 'test-renderer';
+import { shareBuild } from '../shareBuild';
 import WheelsTab from '../WheelsTab';
 import { newVehicleRecord } from '../../../core/storage';
 import { resolvePhotoUri } from '../../../core/photoStore';
@@ -10,11 +11,12 @@ jest.mock('../../../components/ui', () => ({
 }));
 jest.mock('../../../core/photoStore', () => ({ resolvePhotoUri: jest.fn() }));
 jest.mock('../SizePickers', () => 'SizePickers');
+jest.mock('../shareBuild', () => ({ shareBuild: jest.fn() }));
 jest.mock('../WheelPreview', () => 'WheelPreview');
 jest.mock('../CalibrateScreen', () => 'CalibrateScreen');
 jest.mock('react-native', () => ({
   Platform: { OS: 'web' }, View: 'View', Modal: () => null, ScrollView: 'ScrollView',
-  Text: 'Text', Pressable: 'Pressable', StyleSheet: { create: (styles: unknown) => styles },
+  TextInput: 'TextInput', Text: 'Text', Pressable: 'Pressable', StyleSheet: { create: (styles: unknown) => styles },
   useWindowDimensions: () => ({ width: 390, height: 844 }),
 }));
 
@@ -83,6 +85,46 @@ it('links rim and tire dimensions without changing the original photo size', asy
   expect(target()).toBe('225/45R17');
   expect(props.onSetFittedSize).not.toHaveBeenCalled();
   expect(props.onSetPhoto).not.toHaveBeenCalled();
+});
+
+it('saves the fitted dimensions separately and restores the same wheel-only proposal for sharing', async () => {
+  jest.mocked(resolvePhotoUri).mockResolvedValue('blob:test');
+  jest.mocked(shareBuild).mockResolvedValue('shared');
+  await act(async () => { root.render(<WheelsTab {...props} />); });
+  const press = (name: string) => act(async () => {
+    fields('Pressable').find(n => n.props.accessibilityLabel === name ||
+      n.children.some(child => typeof child !== 'string' && child.children.includes(name)))!.props.onPress();
+  });
+  await press('Wheels');
+  expect(button('Save fitted wheel').disabled).toBe(true);
+  await act(async () => {
+    fields('TextInput')[0].props.onChangeText('8,5');
+    fields('TextInput')[1].props.onChangeText('12');
+  });
+  await press('Change offset sign');
+  await act(async () => { button('Save fitted wheel').onPress(); });
+  const saved = props.onSetPhoto.mock.calls[0][1];
+  expect(saved.fittedWheel).toEqual({ widthIn: 8.5, offsetMm: -12 });
+  const selected = { ...car, wheels: { ...car.wheels!, photo: saved } };
+  await act(async () => { root.render(<WheelsTab {...props} selected={selected} />); });
+  await press('Increase wheel width');
+  await press('Decrease offset (mm)');
+  await press('Design & finish');
+  await press('Split 5');
+  await press('Bronze');
+  const options = { wheel: { widthIn: 9, offsetMm: -17 }, design: 'split', finish: 'bronze' } as const;
+  expect(fields('WheelPreview')[0].props.options).toEqual(options);
+  await act(async () => { button('💾 Save build').onPress(); });
+  expect(props.onAddBuild).toHaveBeenCalledWith('a', photo.fittedTireSize, options);
+  await press('Reset');
+  expect(fields('WheelPreview')[0].props.proposedSize).toBeNull();
+  const build = { id: 'test', name: 'Summer', tireSize: photo.fittedTireSize, options, createdAt: photo.createdAt };
+  await act(async () => { root.render(<WheelsTab {...props} selected={{ ...selected,
+    wheels: { ...selected.wheels, builds: [build] } }} />); });
+  await press('Preview saved build Summer 9" ET-17 · Split 5 · Bronze');
+  expect(fields('WheelPreview')[0].props.options).toEqual(options);
+  await act(async () => { await button('📤 Share').onPress(); });
+  expect(shareBuild).toHaveBeenCalledWith(saved, photo.fittedTireSize, options);
 });
 
 it('offers reattachment instead of waiting forever for a missing local photo', async () => {

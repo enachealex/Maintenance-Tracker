@@ -27,13 +27,16 @@ The [default checklist](src/features/maintenance/schedule.ts) is generic. Choosi
 
 ## Tires
 
-1. Choose a vehicle, open **Tires** and add a level side photo. Include the entire wheel and keep the hubs visible.
+1. Choose a vehicle, open **Tires** and add a level side or three-quarter photo. Use an angled view for wheel offset. Include the entire wheel and keep the hubs visible.
 2. The app scans the photo locally for hub centers and separate rim and tire edges. The amber ring marks the rim, the green ring marks the tire and a dot marks the hub center. On saved photos, open **Align** and tap **Auto-detect** to rescan. Check the guides before saving. To place a wheel manually, tap the hub and then the outside edge. Each wheel has its own scale. Drag the hub or edge and use **Zoom in** for precise adjustments. Match the inner ring to the rim lip. Use **Photo angle** to match the apparent width and **Wheel tilt** to line up slanted rims.
 3. Confirm the size printed on the tire in the photo. The factory size is an editable comparison baseline. **Edit sizes** keeps drafts separate until you save.
 4. Use **Wheel** to change the rim diameter. **Auto sidewall** adjusts the tire size to keep overall height close, rounding metric aspect ratios to five-point steps. Turn it off to keep the sidewall height as the wheel changes. **Tire height** grows or shrinks the rubber while keeping the same wheel. **Tire width** steps by 10 mm for metric sizes or half an inch for flotation sizes. Metric changes keep the aspect ratio, so the sidewall height also changes. The sizes are estimates and availability varies.
-5. Try a size, toggle **Original** and **Preview**, or inspect either wheel on web. Save a build, share an image or add rotation tracking. **Align** reopens the existing photo.
+5. Open **Wheels → Width & offset**. Enter the fitted wheel width in inches and signed offset in millimeters. For 18×8.5J ET35, enter 8.5 and 35. Verify the suggested outward direction in the photo. Adjust the proposed width and offset with the buttons or **Type values**. The comparison is relative to the photographed setup. The diagram uses a fixed mounting face, with the outside of the car on the right.
+6. Use **Wheels → Design & finish** to try a different finish on your wheel or choose an illustrative spoke design. Toggle **Original** and **Preview** or inspect either wheel close up. **Save build** remembers the tire and wheel choices. **Share** renders the full photo. **Reset** clears the proposal and keeps calibration and fitted dimensions.
 
-The web preview and shared image resize the photographed wheel face and sidewall separately. Native builds use the same detector on a downscaled copy and render the preview with clipped image layers. The width estimate uses the sizes you enter and each rim’s apparent angle. A wider tire extends equally on both sides of its centerline at a fixed wheel offset. The effect is strongest at an angle and disappears in a direct side view. The preview limits extreme changes to keep the rim visible. A photo alone cannot tell you the actual tread width or clearance.
+The rim moves out by half the width increase plus the decrease in [offset](https://www.tirerack.com/upgrade-garage/what-is-wheel-offset). For the same tire the preview estimates [a 0.2-inch section width change per 0.5-inch rim width change](https://www.tirerack.com/upgrade-garage/how-do-i-check-my-tire-specs). When changing sizes it compares the nominal tire widths. Both wheels use the same setup and their own measured scale and angle. A direct side view hides lateral motion. The image limits extreme changes to keep the rim visible. The diagram and numbers still show the full estimates.
+
+A photo cannot determine actual width, offset, fender gaps, bolt pattern or brake clearance. Verify wheel and tire specifications and measure the vehicle before buying.
 
 ## Storage and backups
 

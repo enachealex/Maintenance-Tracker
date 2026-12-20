@@ -1,3 +1,5 @@
+import type { WheelDimensions } from '../types';
+
 /**
  * Fitment domain types.
  *
@@ -29,12 +31,8 @@ export interface TireSize {
   speedRating: string | null;
 }
 
-export interface WheelSpec {
+export interface WheelSpec extends WheelDimensions {
   diameterIn: number;
-  /** Bead-seat width, which is what wheels are advertised as. */
-  widthIn: number;
-  /** ET: centerline to mounting face, positive when the face sits outboard. */
-  offsetMm: number;
 }
 
 /** Everything derivable from a tire size alone. */

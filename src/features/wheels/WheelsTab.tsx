@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Linking, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Linking, ScrollView, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Button, Card, Screen } from '../../components/ui';
 import { colors, spacing } from '../../theme';
-import { VehicleRecord, VehiclePhoto } from '../../core/types';
+import { VehicleRecord, VehiclePhoto, WheelOptions } from '../../core/types';
 import { vehicleName } from '../maintenance/logic';
 import { compareFitment, parseTireSize } from '../../core/fitment';
 import { lookupOemTireSize } from '../../core/oemTires';
@@ -12,6 +12,9 @@ import { shopLinksFor } from './shop';
 import { shareBuild } from './shareBuild';
 import TireSizeInput from './TireSizeInput';
 import WheelPreview from './WheelPreview';
+import WheelControls from './WheelControls';
+import PositionCard, { movement } from './PositionCard';
+import { edgeChanges, optionLabel, projection, wheelLabel } from '../../core/fitment/stance';
 import CalibrateScreen from './CalibrateScreen';
 import { usePhotoUri } from './usePhotoUri';
 import { persistVehiclePhoto } from '../../core/photoStore';
@@ -32,14 +35,16 @@ export default function WheelsTab({
   onSetPlacardSize: (vehicleId: string, size: string) => void;
   /** Edit the current size; recalibrates the render from the traced circle. */
   onSetFittedSize: (vehicleId: string, size: string) => void;
-  onAddBuild: (vehicleId: string, tireSize: string) => void;
+  onAddBuild: (vehicleId: string, tireSize: string, options?: WheelOptions) => void;
   onRemoveBuild: (vehicleId: string, buildId: string) => void;
   /** A purchased set becomes a tracked rotation item in the Maintenance tab. */
   onTrackBuild: (vehicleId: string, tireSize: string) => void;
 }) {
   const { width: winWidth } = useWindowDimensions();
   const [calibrating, setCalibrating] = useState(false);
-  const [proposed, setCandidate] = useState('');
+  const [wheelForm, setWheelForm] = useState(0);
+  const [candidate, setCandidate] = useState('');
+  const [options, setOptions] = useState<WheelOptions>();
   const [before, setBefore] = useState(false);
   const [focus, setFocus] = useState<number>();
   const [editing, setEditing] = useState(false);
@@ -53,7 +58,7 @@ export default function WheelsTab({
   const [availableWidth, setAvailableWidth] = useState<number>();
   const setProposed = (size: string) => { setCandidate(size); setBefore(false); };
   const [notice, setNotice] = useState<string | null>(null);
-  const previewRef = useRef<React.ComponentRef<typeof View>>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const flash = (msg: string) => {
     setNotice(msg);
@@ -73,6 +78,9 @@ export default function WheelsTab({
 
   const wheels = wheelsOf(selected);
   const fitted = fittedSizeOf(selected);
+  const proposed = candidate || (options ? fitted ?? '' : '');
+  const wheel = options?.wheel ?? photo?.fittedWheel;
+  const buildOptions = wheel ? { ...options, wheel } : options;
 
   if (calibrating) {
     return (
@@ -81,7 +89,10 @@ export default function WheelsTab({
         existing={photo && url && !missing ? { photo, url } : undefined}
         onDone={async (next) => {
           const uri = next.uri === photo?.uri ? next.uri : await persistVehiclePhoto(selected.id, next.uri);
-          onSetPhoto(selected.id, { ...next, uri });
+          const samePhoto = next.uri === photo?.uri;
+          onSetPhoto(selected.id, { ...next, uri, fittedWheel: photo?.fittedWheel,
+            outward: samePhoto ? photo?.outward : undefined });
+          if (!samePhoto) { setOptions(undefined); setCandidate(''); }
           setFailedUri(undefined);
           setBefore(false);
           setFocus(undefined);
@@ -114,11 +125,15 @@ export default function WheelsTab({
     : `current ${fitted} vs factory ${factoryRaw}`;
   const comparison =
     baselineSize && compareTarget
-      ? compareFitment({ oeTire: baselineSize, proposedTire: compareTarget })
+      ? compareFitment({ oeTire: baselineSize, proposedTire: compareTarget,
+          oeWheel: photo?.fittedWheel && fittedSize ? { ...photo.fittedWheel, diameterIn: fittedSize.rimDiameterIn } : undefined,
+          proposedWheel: wheel ? { ...wheel, diameterIn: compareTarget.rimDiameterIn } : undefined })
       : null;
 
+  const changes = photo?.fittedWheel && fittedSize && proposedSize
+    ? edgeChanges(fittedSize, proposedSize, projection(photo, options)) : null;
   return (
-    <Screen topPadding={56}>
+    <Screen topPadding={56} scrollRef={scrollRef}>
       <Pressable
         onPress={onBack}
         hitSlop={8}
@@ -149,27 +164,30 @@ export default function WheelsTab({
       ) : (
         <>
           <View style={styles.previewBlock}>
-            <View ref={previewRef} collapsable={false} style={styles.centerRow}
+            <View style={styles.centerRow}
               onLayout={(e) => setAvailableWidth(e.nativeEvent.layout.width)}>
               {url && photo ? (
-                <WheelPreview key={url} uri={url} photo={photo} focus={focus} onError={onPreviewError}
+                <WheelPreview key={url} uri={url} photo={photo} focus={focus} options={options} onError={onPreviewError}
                   proposedSize={!before && proposedSize ? proposed : null} width={previewWidth} />
               ) : <Text style={styles.setupBody}>Loading photo…</Text>}
             </View>
             <View style={[styles.actionRow, { marginTop: 8 }]}>
               {['Original', 'Preview'].map((label, i) => {
                 const selectedMode = i === 0 ? before || !proposedSize : !before && !!proposedSize;
+                const detail = i === 0 ? (photo?.fittedWheel && wheelLabel(photo.fittedWheel))
+                  : proposedSize && optionLabel(buildOptions);
                 return <Pressable key={label} accessibilityRole="button"
                   accessibilityState={{ selected: selectedMode, disabled: i === 1 && !proposedSize }}
                   disabled={i === 1 && !proposedSize} onPress={() => setBefore(i === 0)}
                   style={[styles.mode, selectedMode && styles.activeMode]}>
                   <Text style={styles.compareTitle}>{label}</Text>
                   <Text style={styles.modeSize}>{i === 0 ? fitted : proposedSize ? proposed : 'Choose size'}</Text>
+                  {!!detail && <Text style={styles.detail}>{detail}</Text>}
                 </Pressable>;
               })}
             </View>
             <View style={styles.tools}>
-              {Platform.OS === 'web' && ['Full photo', 'Wheel 1', ...(photo?.calibration.secondWheel ? ['Wheel 2'] : [])].map((label, i) =>
+              {['Full photo', 'Wheel 1', ...(photo?.calibration.secondWheel ? ['Wheel 2'] : [])].map((label, i) =>
                 <Pressable accessibilityRole="button" key={label} style={styles.tool}
                   onPress={() => setFocus(i ? i - 1 : undefined)}>
                   <Text style={{ color: (focus ?? -1) === i - 1 ? colors.text : colors.textDim }}>{label}</Text>
@@ -180,7 +198,22 @@ export default function WheelsTab({
             </View>
           </View>
 
-          {fittedSize && <SizeControls fitted={fittedSize} proposed={proposed} onChange={setProposed} />}
+          {changes?.stance && !before && (
+            <View style={styles.position}>
+              <Text style={styles.detail}>Outer edge</Text>
+              <Text style={{ color: '#62F5D1', fontWeight: '600' }}>Tire · {movement(changes.tireOuter)}</Text>
+              <Text style={{ color: '#FFBC55', fontWeight: '600' }}>Rim · {movement(changes.stance.pokeDeltaMm)}</Text>
+            </View>
+          )}
+          {options?.wheel && !photo?.fittedWheel &&
+            <Text style={styles.warning}>Enter the fitted wheel under Wheels to see this build’s offset.</Text>}
+          {fittedSize && photo && <SizeControls fitted={fittedSize} proposed={candidate} onChange={setProposed}
+            onReset={() => { setWheelForm(n => n + 1); setOptions(undefined); setProposed(''); }}
+            wheels={<WheelControls key={wheelForm} photo={photo} options={options}
+              onPhoto={next => { onSetPhoto(selected.id, next); setBefore(false); }}
+              onChange={next => { setOptions(optionLabel(next) ? next : undefined); setBefore(false); }} />} />}
+          {photo && fittedSize && proposedSize && photo.fittedWheel &&
+            <PositionCard photo={photo} fitted={fittedSize} proposed={proposedSize} options={options} />}
           {fitted && suggestedSizes(fitted).length > 0 && (
             <View style={styles.chipRow}>
               {suggestedSizes(fitted).map((sz) => (
@@ -265,7 +298,7 @@ export default function WheelsTab({
                   title="💾 Save build"
                   variant="ghost"
                   onPress={() => {
-                    onAddBuild(selected.id, proposed);
+                    onAddBuild(selected.id, proposed, buildOptions);
                     flash('Saved to your builds.');
                   }}
                 />
@@ -276,7 +309,7 @@ export default function WheelsTab({
                   disabled={before || !url}
                   variant="ghost"
                   onPress={async () => {
-                    const result = await shareBuild(wheels.photo!, proposed, previewRef);
+                    const result = await shareBuild(wheels.photo!, proposed, buildOptions);
                     if (result === 'downloaded') flash('Image saved — check your downloads.');
                     else if (result === 'failed') flash("Couldn't share the image.");
                   }}
@@ -314,13 +347,18 @@ export default function WheelsTab({
               {wheels.builds.map((b) => (
                 <Card key={b.id} style={styles.buildCard}>
                   <Pressable
-                    onPress={() => setProposed(b.tireSize)}
+                    onPress={() => {
+                      setWheelForm(n => n + 1);
+                      setOptions(b.options);
+                      setProposed(b.tireSize);
+                      scrollRef.current?.scrollTo({ y: 0, animated: true });
+                    }}
                     accessibilityRole="button"
-                    accessibilityLabel={`Preview saved build ${b.name}`}
+                    accessibilityLabel={['Preview saved build', b.name, optionLabel(b.options)].filter(Boolean).join(' ')}
                     style={({ pressed }) => [styles.buildMain, pressed && { opacity: 0.6 }]}
                   >
                     <Text style={styles.buildName}>{b.name}</Text>
-                    <Text style={styles.buildMeta}>Tap to preview {b.tireSize}</Text>
+                    <Text style={styles.buildMeta}>{optionLabel(b.options) || 'Tap to preview ' + b.tireSize}</Text>
                   </Pressable>
                   <View style={styles.actionRow}>
                     <View style={styles.action}>
@@ -347,7 +385,7 @@ export default function WheelsTab({
           )}
 
           <Text style={styles.fittedNote}>
-            Angled previews estimate width from the tire sizes and rim angle. Wheel offset stays fixed.
+            Angled previews estimate movement from your sizes and the rim angle. One setup applies to both visible wheels.
           </Text>
           <Text style={styles.disclaimer}>
             This preview cannot confirm fitment or safety. Before
@@ -396,6 +434,8 @@ const styles = StyleSheet.create({
   previewBlock: { marginBottom: spacing.sm },
   mode: { flex: 1, borderWidth: 1, borderColor: colors.cardBorder, borderRadius: 12, padding: 10 },
   activeMode: { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+  detail: { fontSize: 12, color: colors.textDim, marginTop: 2 },
+  position: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', alignItems: 'center' },
   modeSize: { color: colors.text, fontWeight: '700', fontSize: 16 },
   tools: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap' },
   tool: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 5 },

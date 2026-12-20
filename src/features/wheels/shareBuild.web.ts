@@ -1,7 +1,8 @@
 import { parseTireSize } from '../../core/fitment';
 import { compose, loadRaster } from './composite.web';
 import { resolvePhotoUri } from '../../core/photoStore';
-import { VehiclePhoto } from '../../core/types';
+import { optionLabel } from '../../core/fitment/stance';
+import { VehiclePhoto, WheelOptions } from '../../core/types';
 
 /**
  * Share the composite as an image — web implementation.
@@ -17,7 +18,7 @@ import { VehiclePhoto } from '../../core/types';
 export async function shareBuild(
   photo: VehiclePhoto,
   proposedSize: string,
-  _viewRef?: unknown,
+  options?: WheelOptions,
 ): Promise<'shared' | 'downloaded' | 'failed' | 'cancelled'> {
   try {
     const fitted = parseTireSize(photo.fittedTireSize);
@@ -25,7 +26,7 @@ export async function shareBuild(
     const uri = await resolvePhotoUri(photo.uri);
     if (!fitted || !proposed || !uri) return 'failed';
 
-    const pixels = compose(await loadRaster(uri), photo, proposedSize);
+    const pixels = compose(await loadRaster(uri), photo, proposedSize, options);
     const W = pixels.width;
     const H = pixels.height;
     const FOOTER = Math.max(48, Math.round(H * 0.08));
@@ -36,16 +37,17 @@ export async function shareBuild(
     if (!ctx) return 'failed';
     ctx.putImageData(pixels, 0, 0);
 
-    // Footer: the one fact the picture is about.
+    const label = optionLabel(options);
+    const summary = `${photo.fittedTireSize} → ${proposedSize}`;
     ctx.fillStyle = '#0F1420';
     ctx.fillRect(0, H, W, FOOTER);
     ctx.fillStyle = '#EDF1F7';
     ctx.font = `600 ${Math.round(FOOTER * 0.42)}px system-ui, sans-serif`;
     ctx.textBaseline = 'middle';
     ctx.fillText(
-      `${photo.fittedTireSize} → ${proposedSize}`,
+      label ? summary + '  ·  ' + label : summary,
       Math.round(W * 0.03),
-      H + FOOTER / 2,
+      H + FOOTER / 2, W * 0.94,
     );
 
     const blob = await new Promise<Blob | null>((resolve) =>

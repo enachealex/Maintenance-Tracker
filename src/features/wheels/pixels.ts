@@ -5,8 +5,8 @@ import { decodeAnalysisPng } from './pngPixels';
 import type { ImageDataLike } from '../../core/fitment';
 
 /** Decode only a small local copy. Never pass the original camera file to the JS decoder. */
-export async function readImagePixels(uri: string, maxEdge: number, source: { width: number; height: number }): Promise<ImageDataLike | null> {
-  const edge = useSourcePixels(source.width, source.height, maxEdge)
+export async function readImagePixels(uri: string, maxEdge: number, source?: { width: number; height: number }): Promise<ImageDataLike | null> {
+  const edge = source && useSourcePixels(source.width, source.height, maxEdge)
     ? Math.max(source.width, source.height) : maxEdge;
   const context = ImageManipulator.manipulate(uri, { maxWidth: edge, maxHeight: edge });
   try {
@@ -20,7 +20,7 @@ export async function readImagePixels(uri: string, maxEdge: number, source: { wi
         const pixels = decodeAnalysisPng(await file.bytes());
         return edge > maxEdge ? averagePixels(pixels, maxEdge) : pixels;
       } finally {
-        if (file.exists) file.delete();
+        if (file.exists) await file.delete();
       }
     } finally {
       image.release();
@@ -28,4 +28,11 @@ export async function readImagePixels(uri: string, maxEdge: number, source: { wi
   } finally {
     context.release();
   }
+}
+
+export async function loadPreviewRaster(uri: string) {
+  // Limit both decoding and the reusable source raster on mobile.
+  const pixels = await readImagePixels(uri, 1152);
+  if (!pixels) throw new Error('Preview photo could not be resized');
+  return { width: pixels.width, height: pixels.height, data: new Uint8ClampedArray(pixels.data) };
 }

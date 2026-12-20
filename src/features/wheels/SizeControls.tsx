@@ -6,9 +6,11 @@ import { isUsableSize, resizeTire, resizeWheel, resizeWidth } from './logic';
 import SizePickers from './SizePickers';
 import TireSizeInput from './TireSizeInput';
 
-type Mode = 'Adjust' | 'Dials' | 'Type size';
+type Mode = 'Wheels' | 'Adjust' | 'Dials' | 'Type size';
 
-export default function SizeControls({ fitted, proposed, onChange }: {
+export default function SizeControls({ fitted, proposed, onChange, wheels, onReset }: {
+  wheels: React.ReactNode;
+  onReset: () => void;
   fitted: TireSize;
   proposed: string;
   onChange: (size: string) => void;
@@ -18,7 +20,7 @@ export default function SizeControls({ fitted, proposed, onChange }: {
   const valid = isUsableSize(proposed);
   const current = valid ? parseTireSize(proposed)! : fitted;
   const geometry = geometryOf(current);
-  const modes: Mode[] = current.kind === 'metric' ? ['Adjust', 'Dials', 'Type size'] : ['Adjust', 'Type size'];
+  const modes: Mode[] = current.kind === 'metric' ? ['Adjust', 'Wheels', 'Dials', 'Type size'] : ['Adjust', 'Wheels', 'Type size'];
   const selected = modes.includes(mode) ? mode : 'Adjust';
   const wheel = (rim: number) => resizeWheel(current, rim, auto);
 
@@ -34,11 +36,11 @@ export default function SizeControls({ fitted, proposed, onChange }: {
             <Text style={[styles.label, selected === label && styles.active]}>{label}</Text>
           </Pressable>
         ))}
-        <Pressable accessibilityRole="button" style={styles.tab} onPress={() => onChange('')}>
+        <Pressable accessibilityRole="button" style={styles.tab} onPress={onReset}>
           <Text style={styles.label}>Reset</Text>
         </Pressable>
       </View>
-      {selected === 'Type size' ? (
+      {selected === 'Wheels' ? wheels : selected === 'Type size' ? (
         <TireSizeInput label="Proposed tire size" value={proposed} onChangeText={onChange} />
       ) : <>
         {selected === 'Dials' ? (
@@ -75,11 +77,11 @@ export default function SizeControls({ fitted, proposed, onChange }: {
   );
 }
 
-function Stepper({ label, color, value, next, onChange, horizontal }: {
+export function Stepper<T>({ label, color, value, next, onChange, horizontal }: {
   horizontal?: boolean;
   label: string; color: string; value: string;
-  next: (step: -1 | 1) => string | null;
-  onChange: (size: string) => void;
+  next: (step: -1 | 1) => T | null;
+  onChange: (size: T) => void;
 }) {
   function control(step: -1 | 1) {
     const size = next(step);
@@ -105,8 +107,8 @@ function Stepper({ label, color, value, next, onChange, horizontal }: {
 const styles = StyleSheet.create({
   container: { marginBottom: spacing.sm },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
-  tab: { minHeight: 42, justifyContent: 'center', paddingHorizontal: 4 },
-  label: { fontSize: 14, color: colors.textDim },
+  tab: { minHeight: 42, justifyContent: 'center', paddingHorizontal: 2 },
+  label: { fontSize: 13, color: colors.textDim },
   active: { color: colors.text, fontWeight: '800' },
   card: { backgroundColor: colors.card, paddingTop: 9, paddingHorizontal: 2, borderRadius: 12 },
   half: { flex: 1 },

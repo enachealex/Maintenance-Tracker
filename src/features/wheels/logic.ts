@@ -1,5 +1,5 @@
 import { genId } from '../../core/storage';
-import { VehicleRecord, WheelBuild, WheelSetup, VehiclePhoto } from '../../core/types';
+import { VehicleRecord, WheelBuild, WheelSetup, VehiclePhoto, WheelOptions } from '../../core/types';
 import { geometryOf, parseTireSize, TireSize } from '../../core/fitment';
 
 /**
@@ -36,13 +36,14 @@ export function clearPhoto(rec: VehicleRecord): VehicleRecord {
   return { ...rec, wheels: { ...rest, builds: rest.builds ?? [] } };
 }
 
-export function addBuild(rec: VehicleRecord, tireSize: string, name?: string): VehicleRecord {
+export function addBuild(rec: VehicleRecord, tireSize: string, name?: string, options?: WheelOptions): VehicleRecord {
   const w = wheelsOf(rec);
   const trimmed = tireSize.trim();
   const build: WheelBuild = {
     id: genId(),
     name: name?.trim() || trimmed,
     tireSize: trimmed,
+    ...(options && { options }),
     createdAt: new Date().toISOString(),
   };
   return { ...rec, wheels: { ...w, builds: [...w.builds, build] } };

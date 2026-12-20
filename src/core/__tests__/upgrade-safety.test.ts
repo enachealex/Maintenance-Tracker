@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { loadData, saveData } from '../storage';
+import { loadData, parseBackup, saveData } from '../storage';
 import { AppData, VehicleRecord } from '../types';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -268,6 +268,22 @@ describe('the Wheels feature cannot disturb existing data', () => {
     await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(withWheels));
     const loaded = await loadData();
     expect(loaded).toEqual(withWheels);
+  });
+
+  it('preserves wheel dimensions, photo direction and style and rejects broken wheel records', () => {
+    const build = { id: 'b1', name: 'Summer', tireSize: '245/35R19', createdAt: '2026-07-05T00:00:00.000Z',
+      options: { wheel: { widthIn: 9, offsetMm: -12 }, design: 'split', finish: 'bronze' } };
+    const photo = { uri: 'idb:photo', fittedTireSize: '235/40R18', createdAt: build.createdAt,
+      calibration: { pixelsPerInch: 10, centerX: 100, centerY: 120, imageWidth: 500, imageHeight: 300 },
+      fittedWheel: { widthIn: 8, offsetMm: 35 }, outward: -1 };
+    const wheels = { builds: [build], photo };
+    const raw = () => JSON.stringify({ ...fullData, vehicles: [{ ...fullRecord(), wheels }] });
+    expect(parseBackup(raw())?.vehicles[0].wheels).toEqual(wheels);
+    photo.outward = 0;
+    expect(parseBackup(raw())).toBeNull();
+    photo.outward = 1;
+    build.options.wheel.widthIn = -9;
+    expect(parseBackup(raw())).toBeNull();
   });
 
   it('survives a save-back cycle with wheels data intact', async () => {

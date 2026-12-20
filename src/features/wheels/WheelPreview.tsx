@@ -1,65 +1,74 @@
-import React from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Image, Text, View } from 'react-native';
+import { encode } from 'fast-png';
+import { fromByteArray } from 'base64-js';
 import { colors } from '../../theme';
-import { parseTireSize } from '../../core/fitment';
-import { placements, wheelMapping } from '../../core/fitment/remap';
-import { VehiclePhoto } from '../../core/types';
+import type { Raster } from '../../core/fitment/remap';
+import { loadPreviewRaster } from './pixels';
+import { composeRaster, previewFrame, PreviewProps } from './preview';
 
-/** Native fallback uses image clips. Mobile browsers resolve WheelPreview.web.tsx. */
-export default function WheelPreview({ photo, proposedSize, width, uri, onError }: {
-  photo: VehiclePhoto;
-  proposedSize: string | null;
-  width: number;
-  uri: string;
-  focus?: number;
-  onError: () => void;
-}) {
-  const fitted = parseTireSize(photo.fittedTireSize);
-  const proposed = proposedSize && parseTireSize(proposedSize);
-  const cal = photo.calibration;
-  const k = width / cal.imageWidth;
-  const height = cal.imageHeight * k;
+// Only encode the small changed rectangles, even when the original is a
+// multi-megapixel camera photo. Keep the surrounding vehicle at full quality.
+function patches(result: ReturnType<typeof composeRaster>) {
+  return result.bounds.flatMap(({ left, top, right, bottom }) => {
+    const width = right - left, height = bottom - top;
+    if (width <= 0 || height <= 0) return [];
+    const data = new Uint8Array(width * height * 4);
+    for (let y = 0; y < height; y++) {
+      const start = ((top + y) * result.width + left) * 4;
+      data.set(result.data.subarray(start, start + width * 4), y * width * 4);
+    }
+    const bytes = encode({ width, height, data }, { zlib: { level: 1 } });
+    return [{ left, top, width, height, uri: 'data:image/png;base64,' + fromByteArray(bytes) }];
+  });
+}
+
+export default function WheelPreview({ photo, proposedSize, options, width, uri, focus, onError }: PreviewProps) {
+  const [source, setSource] = useState<Raster>();
+  const [layers, setLayers] = useState<ReturnType<typeof patches>>([]);
+  const [failed, setFailed] = useState(false);
+  const { height, image } = previewFrame(photo, width, focus);
+
+  useEffect(() => {
+    let active = true;
+    loadPreviewRaster(uri).then(raster => {
+      if (active) setSource(raster);
+    }, () => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [uri]);
+
+  useEffect(() => {
+    if (!source || !proposedSize) {
+      setLayers([]);
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      try {
+        setLayers(patches(composeRaster(source, photo, proposedSize, options)));
+        setFailed(false);
+      } catch {
+        setLayers([]);
+        setFailed(true);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [source, proposedSize, photo, options]);
 
   return (
-    <View style={[styles.frame, { width, height }]}>
-      <Image source={{ uri }} style={{ width, height }} resizeMode="stretch" onError={onError} />
-      {fitted && proposed && placements(cal).map((p, i) => {
-        const m = wheelMapping(p, fitted, proposed, k);
-        if (m.radius === m.target && m.rim === m.targetRim && !m.widthShift) return null;
-        const tilt = Math.atan(m.shear);
-        const disc = (r: number, aspect = m.aspect) => ({
-          left: m.x - r, top: m.y - r, width: 2 * r, height: 2 * r,
-          borderRadius: r, transform: [{ skewX: `${tilt}rad` }, { scaleX: aspect }],
-        });
-        // Cancel the original projection inside the clip. The tire layer
-        // retains the extra horizontal stretch while the wheel face does not.
-        const layer = (r: number, zoom: number, aspect = m.aspect) => (
-          <View style={[styles.circle, disc(r, aspect)]}>
-            <View style={{ width: r * 2, height: r * 2, transform: [{ scaleX: 1 / m.aspect }, { skewX: `${-tilt}rad` }] }}>
-              <Image source={{ uri }} resizeMode="stretch" style={{
-                position: 'absolute', width: width * zoom, height: height * zoom,
-                left: r - m.x * zoom, top: r - m.y * zoom,
-              }} />
-            </View>
-          </View>
-        );
-        const rubberScale = m.target / m.radius;
-        const rubberAspect = m.aspect + m.widthShift / m.target;
-        return (
-          <React.Fragment key={i}>
-            {(m.target < m.radius || m.target * rubberAspect < m.radius * m.aspect) && <View style={[styles.circle, disc(m.radius), { backgroundColor: '#111318' }]} />}
-            {layer(m.target, rubberScale, rubberAspect)}
-            {(m.rim * rubberScale > m.targetRim || m.rim * rubberScale * rubberAspect > m.targetRim * m.aspect) &&
-              <View style={[styles.circle, disc(m.rim * rubberScale, rubberAspect), { backgroundColor: '#191B20' }]} />}
-            {layer(m.targetRim, m.targetRim / m.rim)}
-          </React.Fragment>
-        );
-      })}
+    <View style={{ width, height, borderRadius: 14, overflow: 'hidden', backgroundColor: colors.inputBg }}>
+      <Image source={{ uri }} style={{ position: 'absolute', ...image }} resizeMode="stretch" onError={onError} />
+      {source && proposedSize && layers.map((layer, i) => (
+        <Image key={i} source={{ uri: layer.uri }} resizeMode="stretch" fadeDuration={0}
+          onError={() => setFailed(true)} style={{
+            position: 'absolute', left: image.left + image.width * layer.left / source.width,
+            top: image.top + image.height * layer.top / source.height,
+            width: image.width * layer.width / source.width, height: image.height * layer.height / source.height,
+          }} />
+      ))}
+      {proposedSize && (failed || !layers.length) &&
+        <Text style={{ color: colors.text, padding: 8, backgroundColor: colors.bg }}>
+          {failed ? 'Couldn’t render this preview. Try a different photo.' : 'Rendering preview…'}
+        </Text>}
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  frame: { borderRadius: 14, overflow: 'hidden', backgroundColor: colors.inputBg, alignSelf: 'center' },
-  circle: { position: 'absolute', overflow: 'hidden' },
-});

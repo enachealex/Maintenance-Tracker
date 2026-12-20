@@ -297,7 +297,7 @@ export default function App() {
             onSetPhoto={(id, photo) => updateVehicle(id, (r) => setPhoto(r, photo))}
             onSetPlacardSize={(id, size) => updateVehicle(id, (r) => setPlacardSize(r, size))}
             onSetFittedSize={(id, size) => updateVehicle(id, (r) => setFittedSize(r, size))}
-            onAddBuild={(id, size) => updateVehicle(id, (r) => addBuild(r, size))}
+            onAddBuild={(id, size, options) => updateVehicle(id, (r) => addBuild(r, size, undefined, options))}
             onRemoveBuild={(id, buildId) => updateVehicle(id, (r) => removeBuild(r, buildId))}
             onTrackBuild={(id, size) =>
               updateVehicle(id, (r) =>

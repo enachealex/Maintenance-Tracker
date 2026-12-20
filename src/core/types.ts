@@ -78,7 +78,22 @@ export interface WheelCalibration extends WheelPlacement {
   imageHeight: number;
 }
 
+/** Bead-seat width in inches and signed ET in millimeters. The tire defines diameter. */
+export interface WheelDimensions {
+  widthIn: number;
+  offsetMm: number;
+}
+
+export interface WheelOptions {
+  wheel?: WheelDimensions;
+  design?: 'five' | 'split' | 'multi';
+  finish?: 'silver' | 'graphite' | 'bronze';
+}
+
 export interface VehiclePhoto {
+  fittedWheel?: WheelDimensions;
+  /** Direction of the visible axle pointing outward in this particular photo. */
+  outward?: -1 | 1;
   /** Local file URI. Never uploaded — decision 9. */
   uri: string;
   calibration: WheelCalibration;
@@ -93,6 +108,7 @@ export interface VehiclePhoto {
 
 /** A size the user is trying out. */
 export interface WheelBuild {
+  options?: WheelOptions;
   id: string;
   name: string;
   tireSize: string;

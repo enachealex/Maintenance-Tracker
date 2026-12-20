@@ -21,12 +21,15 @@ import { colors, spacing } from '../theme';
 export function Screen({
   children,
   topPadding = 64,
+  scrollRef,
 }: {
+  scrollRef?: React.Ref<React.ComponentRef<typeof ScrollView>>;
   children: React.ReactNode;
   topPadding?: number;
 }) {
   return (
     <ScrollView
+      ref={scrollRef}
       keyboardShouldPersistTaps="handled"
       style={styles.screenBg}
       contentContainerStyle={[styles.screenContent, { paddingTop: topPadding }]}

@@ -1,6 +1,5 @@
-import { parseTireSize } from '../../core/fitment';
-import { placements, remapWheel, wheelMapping } from '../../core/fitment/remap';
-import { VehiclePhoto } from '../../core/types';
+import { VehiclePhoto, WheelOptions } from '../../core/types';
+import { composeRaster } from './preview';
 
 export async function loadRaster(uri: string): Promise<ImageData> {
   const image = new Image();
@@ -17,14 +16,8 @@ export async function loadRaster(uri: string): Promise<ImageData> {
 }
 
 /** Shared by the interactive preview and exported image. */
-export function compose(original: ImageData, photo: VehiclePhoto, proposedSize: string | null) {
-  const fitted = parseTireSize(photo.fittedTireSize);
-  const proposed = proposedSize && parseTireSize(proposedSize);
-  if (!fitted || !proposed) return original;
-  const out = new ImageData(original.data.slice(), original.width, original.height);
-  const scale = original.width / photo.calibration.imageWidth;
-  for (const point of placements(photo.calibration)) {
-    remapWheel(original, out.data, wheelMapping(point, fitted, proposed, scale));
-  }
-  return out;
+export function compose(original: ImageData, photo: VehiclePhoto, proposedSize: string | null, options?: WheelOptions) {
+  if (!proposedSize) return original;
+  const out = composeRaster(original, photo, proposedSize, options);
+  return new ImageData(out.data, out.width, out.height);
 }

@@ -130,13 +130,13 @@ function stanceWarnings(stance: {
     warnings.push({
       code: 'poke-severe',
       level: 'critical',
-      message: `Sits ${Math.round(stance.pokeDeltaMm)}mm further out than factory — expect it to stand proud of the fender, and check local rules on tyre coverage.`,
+      message: `Sits ${Math.round(stance.pokeDeltaMm)} mm further out at the rim. Check fender clearance and local tire coverage rules.`,
     });
   } else if (stance.pokeDeltaMm >= THRESHOLDS.pokeMmCaution) {
     warnings.push({
       code: 'poke',
       level: 'caution',
-      message: `Sits ${Math.round(stance.pokeDeltaMm)}mm further out than factory — likely to reach the fender lip on bumps or full lock.`,
+      message: `Sits ${Math.round(stance.pokeDeltaMm)} mm further out at the rim. Check the fender at full steering lock and suspension travel.`,
     });
   }
 
@@ -164,7 +164,7 @@ function rimWidthWarnings(tire: TireSize, wheel: WheelSpec): FitmentWarning[] {
       {
         code: 'tire-stretched',
         level: 'caution',
-        message: `A ${wheel.widthIn}" rim is wider than the ~${max}" this tire is rated for — that's a stretched fit.`,
+        message: `A ${wheel.widthIn}" wheel exceeds the estimated width range. Check the tire maker’s approved rim widths.`,
       },
     ];
   }
@@ -173,7 +173,7 @@ function rimWidthWarnings(tire: TireSize, wheel: WheelSpec): FitmentWarning[] {
       {
         code: 'tire-bulged',
         level: 'caution',
-        message: `A ${wheel.widthIn}" rim is narrower than the ~${min}" this tire is rated for, so the sidewall will bulge.`,
+        message: `A ${wheel.widthIn}" wheel is narrower than the estimated range. Check the tire maker’s approved rim widths.`,
       },
     ];
   }
