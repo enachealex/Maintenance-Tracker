@@ -93,6 +93,8 @@ export interface WheelUpload {
   y: number;
   rx: number;
   ry: number;
+  angle?: number;
+  shift?: number;
   cleanup: boolean;
 }
 

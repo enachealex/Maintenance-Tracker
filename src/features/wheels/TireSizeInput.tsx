@@ -1,5 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import SizePickers from './SizePickers';
 import { Field } from '../../components/ui';
 import { colors, spacing } from '../../theme';
 import { FitmentWarning, geometryOf, parseTireSize, validateTireSize } from '../../core/fitment';
@@ -15,6 +16,7 @@ import { isUsableSize, SizeField, stepTireSize } from './logic';
  */
 export default function TireSizeInput({
   label,
+  bySize,
   value,
   onChangeText,
   suggestions,
@@ -22,6 +24,7 @@ export default function TireSizeInput({
   stepperBase,
 }: {
   label: string;
+  bySize?: boolean;
   value: string;
   onChangeText: (t: string) => void;
   suggestions?: string[];
@@ -33,6 +36,7 @@ export default function TireSizeInput({
    */
   stepperBase?: string;
 }) {
+  const [selecting, setSelecting] = React.useState(false);
   const size = isUsableSize(value) ? parseTireSize(value) : null;
   const warnings: FitmentWarning[] = size ? validateTireSize(size) : [];
   const geometry = size ? geometryOf(size) : null;
@@ -55,6 +59,11 @@ export default function TireSizeInput({
         placeholder="e.g. 225/45R17"
       />
 
+      {bySize && <Pressable accessibilityRole="button" accessibilityState={{ expanded: selecting }}
+        onPress={() => setSelecting(!selecting)} style={{ minHeight: 40, justifyContent: 'center' }}>
+        <Text style={{ color: colors.accent }}>{selecting ? 'Close size selector' : 'Select by size'}</Text>
+      </Pressable>}
+      {selecting && <SizePickers current={size} onChange={onChangeText} />}
       {hint && !value.trim() && <Text style={styles.hint}>{hint}</Text>}
 
       {stepperBase && stepperShown && stepperShown.kind === 'metric' && (

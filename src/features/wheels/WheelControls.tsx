@@ -73,6 +73,7 @@ export default function WheelControls({ photo, options, onPhoto, onChange, uploa
   const [adjustCrop, setAdjustCrop] = useState(false);
   const active = options?.upload;
   const url = usePhotoUri(active?.uri);
+  const steep = active && upload.image && active.rx * upload.image.width < active.ry * upload.image.height * 0.68;
   const setCrop = (next: WheelUpload) => {
     onChange({ ...options, upload: next });
     if (photo.upload?.uri === next.uri) onPhoto({ ...photo, upload: next });
@@ -98,11 +99,14 @@ export default function WheelControls({ photo, options, onPhoto, onChange, uploa
         <View style={s.row}>
           <View style={s.flex}>
             <Text style={s.title}>{active ? 'Your wheel' : 'Try a real wheel'}</Text>
-            <Text style={s.hint}>Use a front view of one rim on a plain or transparent background. Cutout runs on this device.</Text>
+            <Text style={s.hint}>Choose one rim on a plain or transparent background. A front view works best.</Text>
           </View>
           <Button size="compact" title={upload.busy ? 'Cutting out…' : photo.upload || active ? 'Replace wheel' : 'Upload wheel'}
             disabled={upload.busy} onPress={upload.pick} />
         </View>
+        {!!steep && <Text style={{ color: colors.warn, fontSize: 13 }}>
+          This angle hides some spokes. Check the hub in Adjust cutout or choose a straighter photo.
+        </Text>}
         {!!upload.error && <Text style={s.hint} accessibilityLiveRegion="polite">{upload.error}</Text>}
         {(photo.upload || active) && <View style={s.wrap}>
           {active && <Choice label="Use original" selected={false}
@@ -119,13 +123,17 @@ export default function WheelControls({ photo, options, onPhoto, onChange, uploa
             }} />}
         </View>}
         {adjustCrop && active && url && upload.image && <>
-          <Text style={s.hint}>Line up the gold ring with the outer metal lip.</Text>
-          <View style={{ alignSelf: 'center', width: '100%', maxWidth: 230, maxHeight: 220,
+          <Text style={s.hint}>Line up the gold ring with the metal lip and the dot with the hub.</Text>
+          <View style={{ alignSelf: 'center', width: '100%', maxWidth: Math.min(230, 220 * upload.image.width / upload.image.height),
             aspectRatio: upload.image.width / upload.image.height, overflow: 'hidden' }}>
             <Image style={StyleSheet.absoluteFill} resizeMode="stretch" source={{ uri: url }} />
             <View style={{ position: 'absolute', borderRadius: '50%', borderWidth: 2, borderColor: '#FFBC55',
               left: `${100 * (active.x - active.rx)}%`, top: `${100 * (active.y - active.ry)}%`,
-              width: `${200 * active.rx}%`, height: `${200 * active.ry}%` }} />
+              width: `${200 * active.rx}%`, height: `${200 * active.ry}%`, transform: [{ rotate: `${active.angle ?? 0}rad` }] }}>
+              <View style={{ position: 'absolute', top: '50%', left: `${50 + 50 * (active.shift ?? 0)}%`,
+                width: 10, height: 10, marginLeft: -5, marginTop: -5, borderRadius: 5,
+                borderColor: '#000', borderWidth: 1, backgroundColor: '#FFBC55' }} />
+            </View>
           </View>
           <View style={s.row}>
             {([['←', -1, 0], ['↑', 0, -1], ['↓', 0, 1], ['→', 1, 0]] as const).map(([label, dx, dy]) =>
@@ -140,6 +148,18 @@ export default function WheelControls({ photo, options, onPhoto, onChange, uploa
                 const value = active[axis] * (step > 0 ? 1.035 : 1 / 1.035);
                 return value < 0.02 || value > 0.7 ? null : { ...active, [axis]: value };
               }} onChange={setCrop} />)}
+          </View>
+          <View style={s.row}>
+            <Stepper label="Hub position" color="#FFBC55" value={Math.round((active.shift ?? 0) * 100) + '%'}
+              next={step => {
+                const shift = Number(((active.shift ?? 0) + step * 0.02).toFixed(2));
+                return Math.abs(shift) > 0.45 ? null : { ...active, shift };
+              }} onChange={setCrop} />
+            <Stepper label="Crop angle" color="#FFBC55" value={Math.round((active.angle ?? 0) * 180 / Math.PI) + '°'}
+              next={step => {
+                const angle = (active.angle ?? 0) + step * Math.PI / 90;
+                return Math.abs(angle) > Math.PI ? null : { ...active, angle };
+              }} onChange={setCrop} />
           </View>
           <View style={s.wrap}>
             <Choice label={active.cleanup ? 'Clear gaps ✓' : 'Clear gaps'} selected={active.cleanup}

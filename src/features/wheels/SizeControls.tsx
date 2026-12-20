@@ -6,7 +6,7 @@ import { isUsableSize, resizeTire, resizeWheel, resizeWidth } from './logic';
 import SizePickers from './SizePickers';
 import TireSizeInput from './TireSizeInput';
 
-type Mode = 'Wheels' | 'Adjust' | 'Dials' | 'Type size';
+type Mode = 'Wheels' | 'Adjust' | 'By size' | 'Type size';
 
 export default function SizeControls({ fitted, proposed, onChange, wheels, onReset }: {
   wheels: React.ReactNode;
@@ -15,12 +15,12 @@ export default function SizeControls({ fitted, proposed, onChange, wheels, onRes
   proposed: string;
   onChange: (size: string) => void;
 }) {
-  const [mode, setMode] = useState<Mode>('Adjust');
+  const [mode, setMode] = useState<Mode>('By size');
   const [auto, setAuto] = useState(true);
   const valid = isUsableSize(proposed);
   const current = valid ? parseTireSize(proposed)! : fitted;
   const geometry = geometryOf(current);
-  const modes: Mode[] = current.kind === 'metric' ? ['Adjust', 'Wheels', 'Dials', 'Type size'] : ['Adjust', 'Wheels', 'Type size'];
+  const modes: Mode[] = ['By size', 'Adjust', 'Wheels', 'Type size'];
   const selected = modes.includes(mode) ? mode : 'Adjust';
   const wheel = (rim: number) => resizeWheel(current, rim, auto);
 
@@ -42,14 +42,10 @@ export default function SizeControls({ fitted, proposed, onChange, wheels, onRes
       </View>
       {selected === 'Wheels' ? wheels : selected === 'Type size' ? (
         <TireSizeInput label="Proposed tire size" value={proposed} onChangeText={onChange} />
+      ) : selected === 'By size' ? (
+        <SizePickers current={current} onChange={onChange} />
       ) : <>
-        {selected === 'Dials' ? (
-          <SizePickers value={proposed} base={fitted.raw} onChange={onChange} onWheelChange={(rim) => {
-            const next = wheel(rim);
-            if (next) onChange(next);
-          }} />
-        ) : (
-          <View style={{ gap: 6 }}>
+        <View style={{ gap: 6 }}>
             <View style={styles.row}>
               <Stepper label="Wheel" value={current.rimDiameterIn + '"'} color="#FFBC55"
                 next={(step) => wheel(current.rimDiameterIn + step)} onChange={onChange} />
@@ -59,8 +55,7 @@ export default function SizeControls({ fitted, proposed, onChange, wheels, onRes
             <Stepper label="Tire width" color="#62F5D1" horizontal
               value={current.kind === 'metric' ? current.sectionWidthMm + ' mm' : (current.sectionWidthMm / 25.4).toFixed(2) + '"'}
               next={(step) => resizeWidth(current, step)} onChange={onChange} />
-          </View>
-        )}
+        </View>
         <Pressable accessibilityRole="switch" accessibilityLabel="Auto sidewall" accessibilityState={{ checked: auto }}
           style={styles.link} onPress={() => setAuto(!auto)}>
           <View style={[styles.track, auto && { backgroundColor: colors.accent, alignItems: 'flex-end' }]}>

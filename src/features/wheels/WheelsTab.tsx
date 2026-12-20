@@ -225,9 +225,9 @@ export default function WheelsTab({
           )}
           {options?.wheel && !photo?.fittedWheel &&
             <Text style={styles.warning}>Enter the fitted wheel under Wheels to see this build’s offset.</Text>}
-          {fittedSize && photo && <SizeControls fitted={fittedSize} proposed={candidate} onChange={setProposed}
+          {fittedSize && photo && <SizeControls key={wheelForm} fitted={fittedSize} proposed={candidate} onChange={setProposed}
             onReset={() => { setWheelForm(n => n + 1); setOptions(undefined); setProposed(''); }}
-            wheels={<WheelControls upload={upload} key={wheelForm} photo={photo} options={options}
+            wheels={<WheelControls upload={upload} photo={photo} options={options}
               onPhoto={next => { onSetPhoto(selected.id, next); setBefore(false); }}
               onChange={next => { setOptions(optionLabel(next) ? next : undefined); setBefore(false); }} />} />}
           {photo && fittedSize && proposedSize && photo.fittedWheel &&
@@ -250,8 +250,8 @@ export default function WheelsTab({
 
           {editing ? (
             <Card>
-              <TireSizeInput label="Current tire size" value={sizeDraft} onChangeText={setSizeDraft} />
-              <TireSizeInput label="Factory tire size (optional)" value={factoryDraft} onChangeText={setFactoryDraft} />
+              <TireSizeInput bySize label="Current tire size" value={sizeDraft} onChangeText={setSizeDraft} />
+              <TireSizeInput bySize label="Factory tire size (optional)" value={factoryDraft} onChangeText={setFactoryDraft} />
               <View style={styles.actionRow}>
                 <Button title="Cancel" size="compact" variant="ghost" onPress={() => setEditing(false)} />
                 <Button title="Save sizes" size="compact"

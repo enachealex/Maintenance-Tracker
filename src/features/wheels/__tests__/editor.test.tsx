@@ -1,4 +1,5 @@
 import React, { act } from 'react';
+import { Platform } from 'react-native';
 import { createRoot, Root } from 'test-renderer';
 import { shareBuild } from '../shareBuild';
 import WheelsTab from '../WheelsTab';
@@ -14,12 +15,12 @@ jest.mock('../../../components/ui', () => ({
 jest.mock('../../../core/photoStore', () => ({ resolvePhotoUri: jest.fn(), persistWheelSource: jest.fn() }));
 jest.mock('expo-image-picker', () => ({ launchImageLibraryAsync: jest.fn() }));
 jest.mock('../pixels', () => ({ loadPreviewRaster: jest.fn() }));
-jest.mock('../SizePickers', () => 'SizePickers');
 jest.mock('../shareBuild', () => ({ shareBuild: jest.fn() }));
 jest.mock('../WheelPreview', () => 'WheelPreview');
 jest.mock('../CalibrateScreen', () => 'CalibrateScreen');
 jest.mock('react-native', () => ({
-  Platform: { OS: 'web' }, View: 'View', Image: 'Image', Modal: () => null, ScrollView: 'ScrollView',
+  Platform: { OS: 'web' }, View: 'View', Image: 'Image', Modal: ({ visible, children }: { visible: boolean; children: React.ReactNode }) => visible ? children : null,
+  ScrollView: 'ScrollView',
   TextInput: 'TextInput', Text: 'Text', Pressable: 'Pressable', StyleSheet: { create: (styles: unknown) => styles },
   useWindowDimensions: () => ({ width: 390, height: 844 }),
 }));
@@ -68,6 +69,60 @@ it('preserves the preview through partial edits and only commits a complete size
   expect(props.onSetPhoto).not.toHaveBeenCalled();
 });
 
+it('selects exact metric sizes and switches to inch sizing without applying partial choices', async () => {
+  jest.mocked(resolvePhotoUri).mockResolvedValue('blob:test');
+  const selected = { ...car, wheels: { ...car.wheels!, photo: { ...photo, fittedTireSize: '285/75R18' } } };
+  await act(async () => { root.render(<WheelsTab {...props} selected={selected} />); });
+  const choose = (index: number, n: number) => act(async () => {
+    const select = fields('select')[index];
+    expect(select.children.some(v => typeof v !== 'string' && v.props.value === n)).toBe(true);
+    select.props.onChange({ target: { value: String(n) } });
+  });
+  const target = () => fields('WheelPreview')[0].props.proposedSize;
+  expect(fields('select').map(t => t.props.value)).toEqual([285, 75, 18]);
+  await choose(0, 355);
+  expect(target()).toBe('355/75R18');
+  await choose(1, 60);
+  await choose(2, 20);
+  expect(target()).toBe('355/60R20');
+  await act(async () => { fields('Text').find(n => n.children.includes('Inches'))!.parent!.props.onPress(); });
+  await choose(0, 35);
+  expect(target()).toBe('355/60R20');
+  await choose(1, 12.5);
+  expect(target()).toBe('35x12.50R20');
+  await act(async () => { fields('Text').find(n => n.children.includes('Reset'))!.parent!.props.onPress(); });
+  expect(fields('select').map(t => t.props.value)).toEqual([285, 75, 18]);
+  expect(target()).toBeNull();
+  await act(async () => { fields('Text').find(n => n.children.includes('Inches'))!.parent!.props.onPress(); });
+  await choose(0, 35);
+  await act(async () => { fields('Text').find(n => n.children.includes('Reset'))!.parent!.props.onPress(); });
+  expect(fields('select').map(t => t.props.value)).toEqual([285, 75, 18]);
+  expect(props.onSetFittedSize).not.toHaveBeenCalled();
+});
+
+it('opens and dismisses a native size list and applies a selection to the preview', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'ios');
+  try {
+    jest.mocked(resolvePhotoUri).mockResolvedValue('blob:test');
+    await act(async () => { root.render(<WheelsTab {...props} />); });
+    const open = () => act(async () => {
+      fields('Pressable').find(n => n.props.accessibilityLabel === 'Width (mm)')!.props.onPress();
+    });
+    const press = (label: string) => act(async () => {
+      fields('Text').find(n => n.children.includes(label))!.parent!.props.onPress();
+    });
+    await open();
+    await press('Cancel');
+    expect(fields('WheelPreview')[0].props.proposedSize).toBeNull();
+    await open();
+    await press('245');
+    expect(fields('WheelPreview')[0].props.proposedSize).toBe('245/45R17');
+    expect(fields('Pressable').some(n => n.props.accessibilityLabel === 'Close choices')).toBe(false);
+  } finally {
+    platform.restore();
+  }
+});
+
 it('links rim and tire dimensions without changing the original photo size', async () => {
   jest.mocked(resolvePhotoUri).mockResolvedValue('blob:test');
   await act(async () => { root.render(<WheelsTab {...props} />); });
@@ -75,6 +130,7 @@ it('links rim and tire dimensions without changing the original photo size', asy
     fields('Pressable').find((node) => node.props.accessibilityLabel === label)!.props.onPress();
   });
   const target = () => fields('WheelPreview')[0].props.proposedSize;
+  await act(async () => { fields('Text').find(n => n.children.includes('Adjust'))!.parent!.props.onPress(); });
   await press('Increase wheel');
   expect(target()).toBe('225/40R18');
   await press('Increase tire height');
@@ -157,6 +213,8 @@ it('imports a wheel, switches sizes and saves only a crop and a local key', asyn
   await act(async () => { root.render(<WheelsTab {...props} selected={selected} />); });
   await press('Adjust cutout');
   await press('Increase crop width');
+  await press('Increase crop angle');
+  await press('Decrease hub position');
   await press('Adjust');
   await press('Increase tire height');
   const preview = fields('WheelPreview')[0].props;
@@ -166,6 +224,8 @@ it('imports a wheel, switches sizes and saves only a crop and a local key', asyn
   const options = props.onAddBuild.mock.calls[0][2];
   expect(options).not.toHaveProperty('face');
   expect(options.upload.rx).toBeGreaterThan(saved.upload.rx);
+  expect(options.upload.angle).toBeCloseTo(Math.PI / 90);
+  expect(options.upload.shift).toBeCloseTo(-0.02);
   await act(async () => { await button('📤 Share').onPress(); });
   expect(shareBuild).toHaveBeenCalledWith(saved, '225/50R17', preview.options);
   await press('Wheels');

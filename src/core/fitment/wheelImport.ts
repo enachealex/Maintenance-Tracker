@@ -1,6 +1,6 @@
 import type { WheelUpload } from '../types';
 import type { Raster } from './remap';
-import { fitEllipse, rays } from './ringGeometry';
+import { hardware, hubShift, productFace } from './productFace.ts';
 
 type Crop = Omit<WheelUpload, 'uri'>;
 
@@ -26,16 +26,19 @@ function extent(profile: Uint16Array) {
   return { center: (start + end) / 2, radius: (end - start) / 2 };
 }
 
-/** One front-facing product, possibly off-center or slightly elliptical. */
+/** Fit the visible face separately from the wheel barrel and studio shadow. */
 export function locateWheel(source: Raster): Crop | null {
   const { width, height, data } = source;
   const distance = backdrop(source);
   const columns = new Uint16Array(width), rows = new Uint16Array(height);
   const pixels = new Uint8Array(width * height);
+  const light = new Uint8Array(width * height);
   let count = 0;
   for (let j = 0; j < pixels.length; j++) {
     const i = 4 * j;
-    if (data[i + 3] < 100 || (distance && distance(i) < 36)) continue;
+    const alpha = data[i + 3] / 255;
+    light[j] = (data[i] + data[i + 1] * 2 + data[i + 2]) * 0.25 * alpha + 255 * (1 - alpha);
+    if (alpha < 0.7 || (distance && distance(i) < 20)) continue;
     pixels[j] = 1;
     columns[j % width]++;
     rows[Math.floor(j / width)]++;
@@ -48,22 +51,13 @@ export function locateWheel(source: Raster): Crop | null {
   // With a busy backdrop use a centered circular crop that can be adjusted.
   const round = distance === undefined || radius * 1.45 < Math.max(h.radius, v.radius);
   const seed = { x: h.center, y: v.center, rx: round ? radius : h.radius,
-    ry: round ? radius : v.radius, shear: 0, score: 0 };
-  const ellipse = fitEllipse({ pixels, width, height }, seed, (_, e, span) => {
-    if (e.shear || e.rx < seed.rx * 0.72 || e.ry < seed.ry * 0.72 || e.x < 0 || e.x > width ||
-        e.y < 0 || e.y > height || e.rx > width * 0.55 || e.ry > height * 0.55) return -1;
-    let score = 0;
-    for (const ray of rays) {
-      const at = (offset: number) => {
-        const x = Math.floor(e.x + ray.x * (e.rx + offset)), y = Math.floor(e.y + ray.y * (e.ry + offset));
-        return x >= 0 && x < width && y >= 0 && y < height ? pixels[y * width + x] : 0;
-      };
-      score += at(-span) - at(span);
-    }
-    return score;
-  }, [0.06, 0.035, 0.02, 0.01, 0.005], 1);
-  const face = ellipse.score >= rays.length * 0.48 ? ellipse : seed;
-  return { x: face.x / width, y: face.y / height, rx: face.rx / width, ry: face.ry / height, cleanup: true };
+    ry: round ? radius : v.radius, angle: 0 };
+  const fit = productFace(width, height, pixels, light, seed);
+  const face = fit.score > 2.14 ? fit : hardware(light, width, height) ?? seed;
+  const angle = Math.abs(face.angle) < 0.15 || Math.abs(face.rx - face.ry) < face.ry * 0.04 ? 0 : face.angle;
+  const shift = face.rx / face.ry < 0.95 ? hubShift(light, width, { ...face, angle }) : 0;
+  return { x: face.x / width, y: face.y / height, rx: face.rx / width, ry: face.ry / height,
+    angle, shift, cleanup: true };
 }
 
 /** Preserve highlights and small hardware while clearing areas of backdrop
@@ -73,21 +67,35 @@ export function cutout(source: Raster, crop: Crop): Raster {
   const distance = crop.cleanup && backdrop(source);
   const size = Math.min(512, Math.max(1, Math.ceil(2 * Math.max(crop.rx * width, crop.ry * height))));
   const pixels = new Uint8ClampedArray(size * size * 4);
+  const c = Math.cos(crop.angle ?? 0), s = Math.sin(crop.angle ?? 0);
   for (let j = 0; j < size * size; j++) {
     const u = 2 * ((j % size) + 0.5) / size - 1, v = 2 * (Math.floor(j / size) + 0.5) / size - 1;
     const r2 = u * u + v * v;
     if (r2 > 1) continue;
-    const x = Math.floor((crop.x + u * crop.rx) * width);
-    const y = Math.floor((crop.y + v * crop.ry) * height);
+    // Recessed hubs sit off-center in oblique photos. Recentre the cap
+    // while keeping the outer fasteners and machined lip concentric.
+    const falloff = Math.min(1, Math.max(0, (0.87 - Math.sqrt(r2)) / 0.56));
+    const localX = u + (crop.shift ?? 0) * falloff;
+    const x = Math.floor((crop.x + c * localX * crop.rx) * width - s * v * crop.ry * height);
+    const y = Math.floor((crop.y + c * v * crop.ry) * height + s * localX * crop.rx * width);
     if (x < 0 || x >= width || y < 0 || y >= height) continue;
     const i = 4 * (y * width + x);
     let alpha = data[i + 3];
-    if (distance && r2 > 0.06 && (r2 < 0.77 || r2 > 0.97) && distance(i) < 40) {
-      // A narrow chrome reflection has unlike neighbors on either side.
-      const step = Math.max(1, Math.round(Math.min(crop.rx * width, crop.ry * height) * 0.009));
-      const neighbors = [i - step * 4, i + step * 4, i - step * width * 4, i + step * width * 4];
-      if (r2 > 0.97 || neighbors.filter(k => distance(k) < 36).length >= 3) {
-        alpha *= Math.max(0, (distance(i) - 14) / 26);
+    if (distance) {
+      // Clear the center bore and lug holes too. Only remove a matching
+      // color if there is a patch of background next to it. Check neighboring
+      // background at the source resolution to suppress white JPEG fringes.
+      const gap = distance(i);
+      const step = Math.max(1, Math.round(size / 210));
+      let clear = 0;
+      if (gap < 155) {
+        if (x >= step && distance(i - step * 4) < 13) clear++;
+        if (x + step < width && distance(i + step * 4) < 13) clear++;
+        if (y >= step && distance(i - step * width * 4) < 13) clear++;
+        if (y + step < height && distance(i + step * width * 4) < 13) clear++;
+      }
+      if (clear >= 1 || (r2 > 0.96 && gap < 42)) {
+        alpha *= Math.max(0, Math.min(1, (gap - 55) / 110));
       }
     }
     pixels[j * 4] = data[i];
@@ -104,7 +112,8 @@ export function applyCutout(out: Uint8ClampedArray, i: number, face: Raster,
   const size = face.width;
   const u = (x + 1) * size / 2, v = (y + 1) * size / 2;
   const step = Math.max(0.5, feather * size / 8);
-  const barrel = r < 0.68 ? 52 - 15 * y + 4 * Math.cos(120 * r) : 21 - 7 * y;
+  const rotor = 46 - 15 * y + 5 * Math.cos(120 * r);
+  const barrel = r < 0.28 ? 30 - 14 * y : r < 0.68 ? rotor * (1 - 0.28 * Math.cos(4 * x)) : 18 - 8 * y;
   const coverage = Math.min(1, (1 - r) / feather);
   let red = 0, green = 0, blue = 0;
   for (let j = 0; j < 4; j++) {

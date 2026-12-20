@@ -1,6 +1,7 @@
 import type { DetectedCircle, ImageDataLike } from './detect';
 import type { Ellipse, Plane, Point, Rim } from './ringGeometry.ts';
 import { capRadius, distinctRims, fitEllipse, fitsInImage, hasSpokes, lipEdge, projectedTire, RAYS, rays, sample, variation } from './ringGeometry.ts';
+import { coloredPair } from './coloredRims.ts';
 import { recoverTread } from './tireEdge.ts';
 import { distantWheel, reflectivePair } from './perspective.ts';
 
@@ -910,6 +911,13 @@ export function findWheelRings(input: ImageDataLike, expectedLip?: number): Dete
       if (second) found.push(second);
     } else if (!found.length) {
       found.push(...reflectivePair(image));
+    }
+  }
+  if (found.length < 2) {
+    const pair = coloredPair(input, image);
+    const first = found[0];
+    if (pair.length && (!first || pair.some(p => Math.hypot(p.x - first.x, p.y - first.y) < p.r * 0.18))) {
+      return pair.sort((a, b) => a.x - b.x);
     }
   }
   // Select the hubs and rims entirely from the photo. An entered size

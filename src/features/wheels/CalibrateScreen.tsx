@@ -267,7 +267,7 @@ export default function CalibrateScreen({ initialFittedSize, existing, onDone, o
         {guide?.r > 0 && guide.r * width / photo.width < 6 &&
           <Text style={styles.error}>Increase the outer tire size to match the tread or use a closer photo.</Text>}
         {!separated(guides) && <Text style={styles.error}>Move the wheels apart or remove the extra circle.</Text>}
-        <TireSizeInput label="Tire size in this photo" value={fittedSize} onChangeText={setFittedSize}
+        <TireSizeInput bySize label="Tire size in this photo" value={fittedSize} onChangeText={setFittedSize}
           hint="Use the size printed on the current tire." />
       </>}
       {!!error && <Text style={styles.error}>{error}</Text>}

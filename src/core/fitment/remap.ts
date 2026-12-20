@@ -30,6 +30,10 @@ export function wheelMapping(p: WheelPlacement, fitted: TireSize, proposed: Tire
   const change = edgeChanges(fitted, proposed, options);
   const pxPerMm = p.pixelsPerInch * scale / 25.4 * Math.sqrt(Math.max(0, 1 - aspect * aspect));
   const direction = options.outward ?? 1;
+  // Tilt and perspective can hide foreshortening in the width ratio
+  // alone. Bound a search for the actual rear shoulder using both cues.
+  const section = fitted.sectionWidthMm * p.pixelsPerInch * scale / 25.4;
+  const depth = Math.min(radius * 0.9, section * Math.sqrt(Math.max(0, 1 - aspect ** 2) + Math.abs(p.shear ?? 0)));
   const projected = (change.tireOuter - change.center) * pxPerMm;
   const rubber = (target - targetRim) * aspect;
   const widthShift = Math.max(-0.8 * rubber, Math.min(projected, target * aspect));
@@ -40,7 +44,10 @@ export function wheelMapping(p: WheelPlacement, fitted: TireSize, proposed: Tire
   const room = (rubber + widthShift) * 0.9;
   const lipOffset = Math.max(-room, Math.min(room, lipTravel));
   return {
-    options, tireOffset, lipOffset, buffer, depth: Math.min(radius * 0.8, fitted.sectionWidthMm * pxPerMm),
+    // Nominal section width is the available proxy for tread width. The
+    // photographed strip supplies the initial width in each projected row.
+    sectionScale: (proposed.sectionWidthMm + change.spread) / fitted.sectionWidthMm,
+    options, tireOffset, lipOffset, buffer, depth,
     limited: target !== requested || lipTravel !== lipOffset || projected !== widthShift,
     x: p.centerX * scale, y: p.centerY * scale, aspect, shear: p.shear ?? 0, widthShift,
     radius, target, rim, targetRim,
@@ -86,7 +93,8 @@ export interface Raster {
 export function wheelBounds({ width, height }: Pick<Raster, 'width' | 'height'>, m: Mapping) {
   const margin = Math.max(2, m.target * 0.045);
   const extent = m.limit * Math.hypot(m.aspect, m.shear) + Math.abs(m.tireOffset) +
-    Math.max(0, m.widthShift) + m.depth + margin;
+    Math.max(0, m.widthShift) + m.depth + margin +
+    Math.max(0, m.sectionScale - 1) * (m.depth + (m.target - m.targetRim) * m.aspect);
   return {
     left: Math.max(0, Math.floor(m.x - extent)), right: Math.min(width, Math.ceil(m.x + extent)),
     top: Math.max(0, Math.floor(m.y - m.limit)), bottom: Math.min(height, Math.ceil(m.y + m.limit)),
@@ -109,14 +117,17 @@ function treadDepth({ data, width, height }: Raster, m: Mapping, side: number) {
       return x < 0 || x >= width ? NaN : data[(y * width + x) * 4 + 1];
     };
     const step = Math.max(1, m.depth / 18);
+    let best = 0, where = 0;
     for (let d = 0; d < m.depth * 1.15; d += step) {
       const a = (read(d - step) + read(d - 2 * step)) / 2;
-      const b = Math.min(read(d + step), read(d + 2 * step), read(d + 3 * step));
-      if (a < 86 && b > a + 19) {
-        hits.push(d);
-        break;
+      const b = Math.min(read(d + step), read(d + 2 * step), read(d + 3 * step), read(d + 4 * step));
+      const score = b - a - 0.15 * d;
+      if (a < 95 && b > a + 17 && score > best) {
+        best = score;
+        where = d;
       }
     }
+    if (best) hits.push(where);
   }
   if (hits.length < 6) return 0;
   hits.sort((a, b) => a - b);
@@ -127,12 +138,11 @@ function treadDepth({ data, width, height }: Raster, m: Mapping, side: number) {
  * stationary background. Sample only from the untouched source photo. */
 export function remapWheel(original: Raster, out: Uint8ClampedArray, m: Mapping, uploaded?: Raster) {
   const paint = uploaded || m.options.design || m.options.finish;
-  if (m.target === m.radius && m.targetRim === m.rim && !m.widthShift &&
-      !m.tireOffset && !m.lipOffset && !paint) return;
+  const resize = m.target !== m.radius || m.widthShift || m.tireOffset || (m.sectionScale !== 1 && m.depth >= 2);
+  if (!resize && m.targetRim === m.rim && !m.lipOffset && !paint) return;
   const { width, data } = original;
   const { left, right, top, bottom } = wheelBounds(original, m);
   const margin = Math.max(2, m.target * 0.045);
-  const resize = m.target !== m.radius || m.widthShift || m.tireOffset;
   const rearLeft = resize ? treadDepth(original, m, -1) : 0;
   const rearRight = resize ? treadDepth(original, m, 1) : 0;
   const guard = Math.min(m.buffer, (m.target - m.targetRim + m.widthShift / m.aspect) / 2);
@@ -147,7 +157,13 @@ export function remapWheel(original: Raster, out: Uint8ClampedArray, m: Mapping,
     const center = m.tireOffset * Math.min(1, (m.limit - Math.abs(dy)) / (m.limit - m.target));
     const face = center + m.lipOffset * Math.max(0, Math.min(1,
       (m.target - Math.abs(dy)) / (m.target - m.targetRim)));
-    const end = Math.max(m.aspect * chord, edge + Math.abs(center)) + margin;
+    const base = m.aspect * chord;
+    const end = Math.max(base, edge + Math.abs(center)) + margin;
+    // Tread blocks wrap around the shoulder, inside the projected face
+    // ellipse. Move their two edges in opposite directions about the axle.
+    const wrap = Math.min((base - lip) * 0.5, (m.target - m.targetRim) * m.aspect * 0.5);
+    const start = base - wrap;
+    const scale = (m.sectionScale - 1) * 0.5 * chord / m.target;
     for (let x = left; x < right; x++) {
       const projectedX = x + 0.5 - m.x - tilt;
       const local = projectedX - face;
@@ -159,14 +175,31 @@ export function remapWheel(original: Raster, out: Uint8ClampedArray, m: Mapping,
       let displacement = 0;
       if (distance <= rim) {
         displacement = face;
+      } else if (depth > 0 && chord > 0) {
+        const span = wrap + depth;
+        const delta = Math.max(-span * 0.44, span * scale);
+        // If the sidewall runs out of room, send the remaining growth
+        // toward the far edge rather than clipping the width of the tread.
+        const inner = Math.min(delta, Math.max(0, (start + center * side - rim) * 0.85));
+        const outer = 2 * delta - inner;
+        const near = start + center * side - inner;
+        const far = base + depth + center * side + outer;
+        const stop = Math.max(base + depth, far) + margin;
+        if (distance < near) {
+          displacement = face + (center - side * inner - face) * (distance - rim) / (near - rim);
+        } else if (distance < far) {
+          displacement = center + side * (2 * delta * (distance - near) / (far - near) - inner);
+        } else if (distance < stop) {
+          displacement = (center + side * outer) * (stop - distance) / (stop - far);
+        }
       } else if (distance < shoulder) {
         const weight = (distance - rim) / (shoulder - rim);
         displacement = face + (center + side * shift - face) * weight;
       } else if (distance < end + depth) {
         displacement = (center + side * shift) * Math.min(1, (end + depth - distance) / (end - shoulder));
       }
-      // Slide the visible tread strip with the shoulder at each height.
-      const strip = side * Math.min(depth, Math.max(0, distance - shoulder));
+      // Undo section width before applying the radial tire-height warp.
+      const strip = side * Math.min(depth, Math.max(0, distance - displacement * side - base));
       const dx = projectedX - displacement + tilt - strip;
       const r = Math.hypot((dx - tilt) / m.aspect, dy);
       if (!displacement && r >= m.limit) continue;

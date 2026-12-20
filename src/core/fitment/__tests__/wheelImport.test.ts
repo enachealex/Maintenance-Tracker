@@ -30,6 +30,35 @@ it.each([[255, 255], [0, 255], [0, 0]])('isolates a product on background %i wit
   expect(cutout(source, { ...crop, cleanup: false }).data[at(0.7, 0.7) + 3]).toBe(opacity);
 });
 
+function angledProduct() {
+  const width = 300, height = 260, data = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    const x = i % width, y = Math.floor(i / width);
+    const u = (x - 183) / 78, v = (y - 130) / 105;
+    const d = Math.hypot(u, v);
+    const barrel = x <= 183 && Math.hypot(Math.max(0, 105 - x) / 78, v) < 1;
+    const spoke = Math.abs(Math.sin(4 * Math.atan2(v, u))) < 0.3;
+    const color = d >= 1 ? (barrel ? 54 : 255) : d < 0.12 ? 255 :
+      d > 0.93 || d < 0.28 || spoke ? 17 : d > 0.85 ? 77 : 255;
+    data.set([color, color, color, 255], 4 * i);
+  }
+  return { width, height, data };
+}
+
+it('isolates a black face from a deep barrel and clears the center bore', () => {
+  const source = angledProduct();
+  const crop = locateWheel(source)!;
+  expect(Math.abs(crop.x * source.width - 183.5)).toBeLessThan(2);
+  expect(Math.abs(crop.y * source.height - 130.5)).toBeLessThan(2);
+  expect(Math.abs(crop.rx * source.width - 78)).toBeLessThan(2);
+  expect(Math.abs(crop.ry * source.height - 105)).toBeLessThan(2);
+  const face = cutout(source, crop);
+  const at = (u: number) => 4 * (Math.floor(u * face.width) + Math.floor(face.height / 2) * face.width);
+  expect(face.data[at(0.5) + 3]).toBe(0);
+  expect(face.data[at(0.4) + 3]).toBe(255);
+  expect(face.data[at(0.02)]).toBe(17);
+});
+
 it('rejects empty images, incompatible designs and nonlocal or malformed uploads', () => {
   const blank = product(255);
   blank.data.fill(255);
@@ -38,6 +67,8 @@ it('rejects empty images, incompatible designs and nonlocal or malformed uploads
   expect(validOptions({ upload, finish: 'bronze' })).toBe(true);
   expect(validOptions({ upload, design: 'five' })).toBe(false);
   expect(validOptions({ upload: { ...upload, rx: 0 } })).toBe(false);
+  expect(validOptions({ upload: { ...upload, angle: Infinity } })).toBe(false);
+  expect(validOptions({ upload: { ...upload, shift: 0.5 } })).toBe(false);
   expect(validOptions({ upload: { ...upload, y: Infinity } })).toBe(false);
   expect(validOptions({ upload: { ...upload, uri: 'file:///data/Documents/wheel-photos/rim-123.png' } })).toBe(true);
   for (const uri of ['https://example.org/rim.png', 'blob:123', 'file:///data/other.png', 'data:image/png;base64,x']) {

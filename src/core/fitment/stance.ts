@@ -14,9 +14,11 @@ export const finishes = { silver: 'Silver', graphite: 'Graphite', bronze: 'Bronz
 
 export function validUpload(value: unknown): value is WheelUpload {
   if (!value || typeof value !== 'object') return false;
-  const { uri, x, y, rx, ry, cleanup } = value as WheelUpload;
+  const { uri, x, y, rx, ry, angle, shift, cleanup } = value as WheelUpload;
   return typeof uri === 'string' && /^(idb:rim-\d+|file:\/\/[^?#]+\/wheel-photos\/rim-\d+\.png)$/.test(uri) &&
     [x, y, rx, ry].every(n => Number.isFinite(n) && n >= 0 && n <= 1) && rx > 0 && ry > 0 &&
+    (angle === undefined || Number.isFinite(angle) && Math.abs(angle) <= Math.PI) &&
+    (shift === undefined || Number.isFinite(shift) && Math.abs(shift) <= 0.45) &&
     typeof cleanup === 'boolean';
 }
 
