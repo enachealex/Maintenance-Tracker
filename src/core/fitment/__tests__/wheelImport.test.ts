@@ -30,10 +30,12 @@ it.each([[255, 255], [0, 255], [0, 0]])('isolates a product on background %i wit
   expect(cutout(source, { ...crop, cleanup: false }).data[at(0.7, 0.7) + 3]).toBe(opacity);
 });
 
-function angledProduct() {
+function angledProduct(angle = 0) {
   const width = 300, height = 260, data = new Uint8ClampedArray(width * height * 4);
   for (let i = 0; i < width * height; i++) {
-    const x = i % width, y = Math.floor(i / width);
+    const dx = i % width - 150, dy = Math.floor(i / width) - 130;
+    const x = 150 + dx * Math.cos(angle) + dy * Math.sin(angle);
+    const y = 130 - dx * Math.sin(angle) + dy * Math.cos(angle);
     const u = (x - 183) / 78, v = (y - 130) / 105;
     const d = Math.hypot(u, v);
     const barrel = x <= 183 && Math.hypot(Math.max(0, 105 - x) / 78, v) < 1;
@@ -44,6 +46,15 @@ function angledProduct() {
   }
   return { width, height, data };
 }
+
+it.each([-0.5, 0.5])('selects the front face when the barrel is tilted by %s radians', angle => {
+  const source = angledProduct(angle);
+  const crop = locateWheel(source)!;
+  const x = 150.5 + 33 * Math.cos(angle), y = 130.5 + 33 * Math.sin(angle);
+  expect(Math.hypot(crop.x * source.width - x, crop.y * source.height - y)).toBeLessThan(3);
+  expect(Math.abs((crop.angle ?? 0) - angle)).toBeLessThan(0.07);
+  expect(Math.abs(crop.rx * source.width - 78)).toBeLessThan(2);
+});
 
 it('isolates a black face from a deep barrel and clears the center bore', () => {
   const source = angledProduct();

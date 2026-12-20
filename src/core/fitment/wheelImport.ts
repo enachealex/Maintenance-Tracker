@@ -54,7 +54,7 @@ export function locateWheel(source: Raster): Crop | null {
     ry: round ? radius : v.radius, angle: 0 };
   const fit = productFace(width, height, pixels, light, seed);
   const face = fit.score > 2.14 ? fit : hardware(light, width, height) ?? seed;
-  const angle = Math.abs(face.angle) < 0.15 || Math.abs(face.rx - face.ry) < face.ry * 0.04 ? 0 : face.angle;
+  const angle = Math.abs(face.angle) < 0.15 || Math.abs(face.rx - face.ry) < face.ry * 0.07 ? 0 : face.angle;
   const shift = face.rx / face.ry < 0.95 ? hubShift(light, width, { ...face, angle }) : 0;
   return { x: face.x / width, y: face.y / height, rx: face.rx / width, ry: face.ry / height,
     angle, shift, cleanup: true };

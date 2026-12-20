@@ -199,7 +199,11 @@ export function productFace(width: number, height: number, mask: Uint8Array, lig
 
   const ranked = starts.map(e => ({ e, score: support(e, e.ry * 0.045) })).sort((a, b) => b.score - a.score);
   let best = seed, high = 0;
-  const candidates = ranked.filter(({ e }, i) => i < 16 || Math.abs(e.angle) < 0.01);
+  // Near-circular barrel outlines can fill the shortlist after browser
+  // resizing. Give foreshortened faces their own refinement budget.
+  const angled = ranked.filter(({ e }) => e.rx < e.ry * 0.85).slice(0, 16);
+  const candidates = ranked.filter((entry, i) =>
+    i < 16 || Math.abs(entry.e.angle) < 0.01 || angled.includes(entry));
   for (const start of candidates) {
     let e = start.e;
     for (const k of [0.055, 0.032, 0.02, 0.012, 0.008, 0.004, 0.002]) {
