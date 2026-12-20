@@ -1,13 +1,14 @@
+import type { RenderOptions } from './preview';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { encode } from 'fast-png';
-import type { VehiclePhoto, WheelOptions } from '../../core/types';
+import type { VehiclePhoto } from '../../core/types';
 import { loadPreviewRaster } from './pixels';
 import { composeRaster } from './preview';
 
 /** Render the full vehicle even if the viewer is zoomed or still updating.
  * Only re-encoded pixels are shared. Camera metadata stays on the device. */
-export async function shareBuild(photo: VehiclePhoto, size: string, options?: WheelOptions):
+export async function shareBuild(photo: VehiclePhoto, size: string, options?: RenderOptions):
   Promise<'shared' | 'downloaded' | 'failed'> {
   try {
     if (!(await Sharing.isAvailableAsync())) return 'failed';

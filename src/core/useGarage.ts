@@ -4,7 +4,15 @@ import { AppData } from './types';
 import { deleteVehiclePhoto } from './photoStore';
 
 function photoUris(data: AppData | null) {
-  return new Set(data?.vehicles.flatMap((v) => v.wheels?.photo ? [v.wheels.photo.uri] : []));
+  const uris = new Set<string>();
+  for (const { wheels } of data?.vehicles ?? []) {
+    if (wheels?.photo) uris.add(wheels.photo.uri);
+    if (wheels?.photo?.upload) uris.add(wheels.photo.upload.uri);
+    for (const { options } of wheels?.builds ?? []) {
+      if (options?.upload) uris.add(options.upload.uri);
+    }
+  }
+  return uris;
 }
 
 /** Keep the latest edit in memory. Only publish reminders or retire old photos after a durable save. */

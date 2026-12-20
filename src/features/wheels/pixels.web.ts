@@ -9,6 +9,9 @@
 import type { ImageDataLike } from '../../core/fitment';
 import { averagePixels, useSourcePixels } from './analysisPixels';
 
+// Skip detection averaging for product photos so their alpha channel survives.
+export { loadRaster as loadPreviewRaster } from './composite.web';
+
 export interface PixelRead extends ImageDataLike {
   /** The source image's natural dimensions, for mapping back. */
   naturalWidth: number;

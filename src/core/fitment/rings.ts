@@ -1,6 +1,7 @@
 import type { DetectedCircle, ImageDataLike } from './detect';
 import type { Ellipse, Plane, Point, Rim } from './ringGeometry.ts';
 import { capRadius, distinctRims, fitEllipse, fitsInImage, hasSpokes, lipEdge, projectedTire, RAYS, rays, sample, variation } from './ringGeometry.ts';
+import { recoverTread } from './tireEdge.ts';
 import { distantWheel, reflectivePair } from './perspective.ts';
 
 /** Measurements in the analysis image. The two radii share a hub and aspect. */
@@ -917,6 +918,6 @@ export function findWheelRings(input: ImageDataLike, expectedLip?: number): Dete
     if (hintedRadius && Math.abs(hintedRadius - wheel.r) <= Math.max(1, wheel.r * 0.05)) {
       wheel.r = hintedRadius;
     }
-    return wheel;
+    return recoverTread(input, wheel);
   });
 }

@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import { checkSavedTread } from './calibration';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Image, Text, View } from 'react-native';
 import { encode } from 'fast-png';
 import { fromByteArray } from 'base64-js';
@@ -23,10 +24,11 @@ function patches(result: ReturnType<typeof composeRaster>) {
   });
 }
 
-export default function WheelPreview({ photo, proposedSize, options, width, uri, focus, onError }: PreviewProps) {
+export default function WheelPreview({ photo: saved, proposedSize, options, width, uri, focus, onError }: PreviewProps) {
   const [source, setSource] = useState<Raster>();
   const [layers, setLayers] = useState<ReturnType<typeof patches>>([]);
   const [failed, setFailed] = useState(false);
+  const photo = useMemo(() => checkSavedTread(saved, source), [saved, source]);
   const { height, image } = previewFrame(photo, width, focus);
 
   useEffect(() => {

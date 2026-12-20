@@ -94,6 +94,22 @@ const urlCache = new Map<string, string>();
 export async function persistVehiclePhoto(vehicleId: string, sourceUri: string): Promise<string> {
   const blob = await (await fetch(sourceUri)).blob();
   const small = await downscale(blob);
+  return storeBlob(vehicleId, small);
+}
+
+export async function persistWheelSource({ width, height, data }: import('./fitment/remap').Raster) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas unavailable');
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(data), width, height), 0, 0);
+  const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
+  if (!blob) throw new Error('Could not encode wheel photo');
+  return storeBlob('rim', blob);
+}
+
+async function storeBlob(vehicleId: string, small: Blob) {
   const db = await openDb();
   const id = vehicleId + '-' + Date.now();
   try {

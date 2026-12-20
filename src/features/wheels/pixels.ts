@@ -30,9 +30,9 @@ export async function readImagePixels(uri: string, maxEdge: number, source?: { w
   }
 }
 
-export async function loadPreviewRaster(uri: string) {
+export async function loadPreviewRaster(uri: string, maxEdge = 1152) {
   // Limit both decoding and the reusable source raster on mobile.
-  const pixels = await readImagePixels(uri, 1152);
+  const pixels = await readImagePixels(uri, maxEdge);
   if (!pixels) throw new Error('Preview photo could not be resized');
   return { width: pixels.width, height: pixels.height, data: new Uint8ClampedArray(pixels.data) };
 }

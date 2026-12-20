@@ -3,6 +3,7 @@ import { geometryOf } from './geometry';
 import { RIM_FLANGE_ALLOWANCE_IN } from './render';
 import { TireSize } from './types';
 import { edgeChanges, Projection } from './stance';
+import { applyCutout } from './wheelImport';
 import { paintFace } from './wheelFace';
 
 export function placements(c: WheelCalibration): WheelPlacement[] {
@@ -16,10 +17,13 @@ export function rimFraction(size: TireSize) {
 /** All radii and centre coordinates are expressed in output pixels. */
 export function wheelMapping(p: WheelPlacement, fitted: TireSize, proposed: TireSize, scale: number, options: Projection = {}) {
   const radius = p.pixelsPerInch * scale * geometryOf(fitted).overallDiameterIn / 2;
-  const target = p.pixelsPerInch * scale * geometryOf(proposed).overallDiameterIn / 2;
+  const requested = p.pixelsPerInch * scale * geometryOf(proposed).overallDiameterIn / 2;
   const rim = radius * (p.lipRatio ?? rimFraction(fitted));
-  const targetRim = Math.min(target * 0.98, rim *
-    (proposed.rimDiameterIn + RIM_FLANGE_ALLOWANCE_IN) / (fitted.rimDiameterIn + RIM_FLANGE_ALLOWANCE_IN));
+  // A bad alignment or a very short sidewall must never shrink unchanged metal.
+  const targetRim = proposed.rimDiameterIn === fitted.rimDiameterIn ? rim :
+    rim * (proposed.rimDiameterIn + RIM_FLANGE_ALLOWANCE_IN) / (fitted.rimDiameterIn + RIM_FLANGE_ALLOWANCE_IN);
+  const target = Math.max(requested, targetRim * 1.01);
+  const buffer = Math.min(radius - rim, target - targetRim) * 0.22;
   // Project the CHANGE from the photograph. A face-on rim has no visible
   // axle length. The projected scale is different for each wheel in a pair.
   const aspect = p.widthRatio ?? 1;
@@ -36,13 +40,14 @@ export function wheelMapping(p: WheelPlacement, fitted: TireSize, proposed: Tire
   const room = (rubber + widthShift) * 0.9;
   const lipOffset = Math.max(-room, Math.min(room, lipTravel));
   return {
-    options, tireOffset, lipOffset, limited: lipTravel !== lipOffset || projected !== widthShift,
+    options, tireOffset, lipOffset, buffer, depth: Math.min(radius * 0.8, fitted.sectionWidthMm * pxPerMm),
+    limited: target !== requested || lipTravel !== lipOffset || projected !== widthShift,
     x: p.centerX * scale, y: p.centerY * scale, aspect, shear: p.shear ?? 0, widthShift,
     radius, target, rim, targetRim,
     hub: Math.min(radius * (p.hubRatio ?? 0), rim * 0.8, targetRim * 0.8),
     // Blend out just beyond the larger tread edge. For a smaller tire use
     // the actual nearby wheel well/road to fill the newly visible crescent.
-    limit: Math.max(radius, target) + Math.max(2, radius * 0.045),
+    limit: Math.max(radius, target) + Math.max(2, radius * (target < radius ? 0.19 : 0.045)),
   };
 }
 
@@ -54,9 +59,21 @@ export function sourceRadius(r: number, m: Mapping): number {
   if (r <= m.hub) return r;
   if (r <= m.targetRim) return m.hub + (r - m.hub) * (m.rim - m.hub) / (m.targetRim - m.hub);
   if (r < m.target) {
-    return m.rim + (r - m.targetRim) * (m.radius - m.rim) / (m.target - m.targetRim);
+    // Keep the lip and the tread blocks at their original thickness. Put
+    // the stretch in the sidewall so small guide errors don't smear metal.
+    const start = m.targetRim + m.buffer, end = m.target - m.buffer;
+    const weight = Math.max(0, Math.min(1, (r - start) / (end - start)));
+    return r + (m.rim - m.targetRim) * (1 - weight) + (m.radius - m.target) * weight;
   }
   if (r >= m.limit) return r;
+  if (m.target < m.radius) {
+    // Cross the old silhouette quickly. Stretch a band of the surrounding
+    // road and wheel well into the gap, not the last few rows of tread.
+    const span = m.limit - m.radius;
+    const transition = Math.min(m.radius - m.target, span * 0.6);
+    const t = (r - m.target) / (m.limit - m.target);
+    return m.radius + (span - transition) * t + transition * Math.min(1, (r - m.target) / (span * 0.6));
+  }
   return m.radius + (r - m.target) * (m.limit - m.radius) / (m.limit - m.target);
 }
 
@@ -69,29 +86,63 @@ export interface Raster {
 export function wheelBounds({ width, height }: Pick<Raster, 'width' | 'height'>, m: Mapping) {
   const margin = Math.max(2, m.target * 0.045);
   const extent = m.limit * Math.hypot(m.aspect, m.shear) + Math.abs(m.tireOffset) +
-    Math.max(0, m.widthShift) + margin;
+    Math.max(0, m.widthShift) + m.depth + margin;
   return {
     left: Math.max(0, Math.floor(m.x - extent)), right: Math.min(width, Math.ceil(m.x + extent)),
     top: Math.max(0, Math.floor(m.y - m.limit)), bottom: Math.min(height, Math.ceil(m.y + m.limit)),
   };
 }
 
+// The far shoulder of an angled tire extends behind the face ellipse.
+// Look for a consistent edge against the road so we don't drag neighboring
+// bodywork or infer a tread on a side where only the face is visible.
+function treadDepth({ data, width, height }: Raster, m: Mapping, side: number) {
+  if (m.depth < 2) return 0;
+  const hits: number[] = [];
+  for (let j = 0; j < 18; j++) {
+    const dy = (0.18 + 0.035 * j) * m.radius;
+    const y = Math.floor(m.y + dy);
+    if (y < 0 || y >= height) continue;
+    const edge = m.x + dy * m.shear + side * m.aspect * Math.sqrt(m.radius ** 2 - dy ** 2);
+    const read = (d: number) => {
+      const x = Math.floor(edge + side * d);
+      return x < 0 || x >= width ? NaN : data[(y * width + x) * 4 + 1];
+    };
+    const step = Math.max(1, m.depth / 18);
+    for (let d = 0; d < m.depth * 1.15; d += step) {
+      const a = (read(d - step) + read(d - 2 * step)) / 2;
+      const b = Math.min(read(d + step), read(d + 2 * step), read(d + 3 * step));
+      if (a < 86 && b > a + 19) {
+        hits.push(d);
+        break;
+      }
+    }
+  }
+  if (hits.length < 6) return 0;
+  hits.sort((a, b) => a - b);
+  return Math.min(m.depth, hits[Math.floor(hits.length / 2)]);
+}
+
 /** Inverse-map each row between the shifted rim lip, tire shoulder and
  * stationary background. Sample only from the untouched source photo. */
-export function remapWheel(original: Raster, out: Uint8ClampedArray, m: Mapping) {
-  const paint = m.options.design || m.options.finish;
+export function remapWheel(original: Raster, out: Uint8ClampedArray, m: Mapping, uploaded?: Raster) {
+  const paint = uploaded || m.options.design || m.options.finish;
   if (m.target === m.radius && m.targetRim === m.rim && !m.widthShift &&
       !m.tireOffset && !m.lipOffset && !paint) return;
   const { width, data } = original;
   const { left, right, top, bottom } = wheelBounds(original, m);
   const margin = Math.max(2, m.target * 0.045);
+  const resize = m.target !== m.radius || m.widthShift || m.tireOffset;
+  const rearLeft = resize ? treadDepth(original, m, -1) : 0;
+  const rearRight = resize ? treadDepth(original, m, 1) : 0;
+  const guard = Math.min(m.buffer, (m.target - m.targetRim + m.widthShift / m.aspect) / 2);
   const feather = Math.min(0.15, 1 / (m.targetRim * Math.sqrt(m.aspect)));
   for (let y = top; y < bottom; y++) {
     const dy = y + 0.5 - m.y;
     const tilt = dy * m.shear;
     const chord = Math.sqrt(Math.max(0, m.target ** 2 - dy ** 2));
     const shift = m.widthShift * chord / m.target;
-    const lip = m.aspect * Math.sqrt(Math.max(0, m.targetRim ** 2 - dy ** 2));
+    const lip = m.aspect * Math.sqrt(Math.max(0, (m.targetRim + guard) ** 2 - dy ** 2));
     const edge = m.aspect * chord + shift;
     const center = m.tireOffset * Math.min(1, (m.limit - Math.abs(dy)) / (m.limit - m.target));
     const face = center + m.lipOffset * Math.max(0, Math.min(1,
@@ -102,6 +153,7 @@ export function remapWheel(original: Raster, out: Uint8ClampedArray, m: Mapping)
       const local = projectedX - face;
       const side = local < 0 ? -1 : 1;
       const distance = projectedX * side;
+      const depth = side < 0 ? rearLeft : rearRight;
       const shoulder = edge + center * side;
       const rim = lip + face * side;
       let displacement = 0;
@@ -110,14 +162,17 @@ export function remapWheel(original: Raster, out: Uint8ClampedArray, m: Mapping)
       } else if (distance < shoulder) {
         const weight = (distance - rim) / (shoulder - rim);
         displacement = face + (center + side * shift - face) * weight;
-      } else if (distance < end) {
-        displacement = (center + side * shift) * (end - distance) / (end - shoulder);
+      } else if (distance < end + depth) {
+        displacement = (center + side * shift) * Math.min(1, (end + depth - distance) / (end - shoulder));
       }
-      const dx = projectedX - displacement + tilt;
+      // Slide the visible tread strip with the shoulder at each height.
+      const strip = side * Math.min(depth, Math.max(0, distance - shoulder));
+      const dx = projectedX - displacement + tilt - strip;
       const r = Math.hypot((dx - tilt) / m.aspect, dy);
       if (!displacement && r >= m.limit) continue;
+      if (!paint && !displacement && m.rim === m.targetRim && r <= m.rim) continue;
       const factor = r ? sourceRadius(r, m) / r : 1;
-      const u = Math.max(0, Math.min(width - 1, m.x + dx * factor - 0.5));
+      const u = Math.max(0, Math.min(width - 1, m.x + dx * factor + strip - 0.5));
       const v = Math.max(0, Math.min(original.height - 1, m.y + dy * factor - 0.5));
       const ix = Math.floor(u), iy = Math.floor(v);
       const a = u - ix, b = v - iy;
@@ -131,8 +186,9 @@ export function remapWheel(original: Raster, out: Uint8ClampedArray, m: Mapping)
         out[offset + c] = top * (1 - b) + lower * b;
       }
       if (paint && r < m.targetRim) {
-        paintFace(out, offset, local / (m.aspect * m.targetRim), dy / m.targetRim,
-          r / m.targetRim, m.options, feather);
+        const u = local / (m.aspect * m.targetRim), v = dy / m.targetRim, t = r / m.targetRim;
+        if (uploaded) applyCutout(out, offset, uploaded, u, v, t, feather);
+        if (!uploaded || m.options.finish) paintFace(out, offset, u, v, t, m.options, feather);
       }
     }
   }

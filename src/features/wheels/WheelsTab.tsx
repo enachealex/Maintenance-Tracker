@@ -4,7 +4,7 @@ import { Button, Card, Screen } from '../../components/ui';
 import { colors, spacing } from '../../theme';
 import { VehicleRecord, VehiclePhoto, WheelOptions } from '../../core/types';
 import { vehicleName } from '../maintenance/logic';
-import { compareFitment, parseTireSize } from '../../core/fitment';
+import { compareFitment, geometryOf, parseTireSize } from '../../core/fitment';
 import { lookupOemTireSize } from '../../core/oemTires';
 import { canVisualize, isUsableSize, fittedSizeOf, suggestedSizes, wheelsOf } from './logic';
 import SizeControls from './SizeControls';
@@ -16,6 +16,7 @@ import WheelControls from './WheelControls';
 import PositionCard, { movement } from './PositionCard';
 import { edgeChanges, optionLabel, projection, wheelLabel } from '../../core/fitment/stance';
 import CalibrateScreen from './CalibrateScreen';
+import { useWheelUpload } from './useWheelUpload';
 import { usePhotoUri } from './usePhotoUri';
 import { persistVehiclePhoto } from '../../core/photoStore';
 
@@ -60,9 +61,12 @@ export default function WheelsTab({
   const [notice, setNotice] = useState<string | null>(null);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(noticeTimer.current), []);
   const flash = (msg: string) => {
+    clearTimeout(noticeTimer.current);
     setNotice(msg);
-    setTimeout(() => setNotice(null), 2500);
+    noticeTimer.current = setTimeout(() => setNotice(null), 2500);
   };
 
   // First open for a vehicle with no recorded factory size: pre-fill it from
@@ -82,6 +86,15 @@ export default function WheelsTab({
   const wheel = options?.wheel ?? photo?.fittedWheel;
   const buildOptions = wheel ? { ...options, wheel } : options;
 
+  const upload = useWheelUpload(options?.upload, value => {
+    if (!photo) return;
+    onSetPhoto(selected.id, { ...photo, upload: value });
+    setOptions({ wheel: options?.wheel, upload: value });
+    setBefore(false);
+  });
+  const awaitingWheel = !!options?.upload && !upload.face;
+  const rendered = upload.face ? { ...options, face: upload.face } : options;
+
   if (calibrating) {
     return (
       <CalibrateScreen
@@ -90,7 +103,7 @@ export default function WheelsTab({
         onDone={async (next) => {
           const uri = next.uri === photo?.uri ? next.uri : await persistVehiclePhoto(selected.id, next.uri);
           const samePhoto = next.uri === photo?.uri;
-          onSetPhoto(selected.id, { ...next, uri, fittedWheel: photo?.fittedWheel,
+          onSetPhoto(selected.id, { ...next, uri, fittedWheel: photo?.fittedWheel, upload: photo?.upload,
             outward: samePhoto ? photo?.outward : undefined });
           if (!samePhoto) { setOptions(undefined); setCandidate(''); }
           setFailedUri(undefined);
@@ -167,13 +180,14 @@ export default function WheelsTab({
             <View style={styles.centerRow}
               onLayout={(e) => setAvailableWidth(e.nativeEvent.layout.width)}>
               {url && photo ? (
-                <WheelPreview key={url} uri={url} photo={photo} focus={focus} options={options} onError={onPreviewError}
-                  proposedSize={!before && proposedSize ? proposed : null} width={previewWidth} />
+                <WheelPreview key={url} uri={url} photo={photo} focus={focus} options={rendered} onError={onPreviewError}
+                  proposedSize={!before && !awaitingWheel && proposedSize ? proposed : null} width={previewWidth} />
               ) : <Text style={styles.setupBody}>Loading photo…</Text>}
             </View>
             <View style={[styles.actionRow, { marginTop: 8 }]}>
               {['Original', 'Preview'].map((label, i) => {
                 const selectedMode = i === 0 ? before || !proposedSize : !before && !!proposedSize;
+                const size = i === 0 ? fittedSize : proposedSize;
                 const detail = i === 0 ? (photo?.fittedWheel && wheelLabel(photo.fittedWheel))
                   : proposedSize && optionLabel(buildOptions);
                 return <Pressable key={label} accessibilityRole="button"
@@ -182,6 +196,7 @@ export default function WheelsTab({
                   style={[styles.mode, selectedMode && styles.activeMode]}>
                   <Text style={styles.compareTitle}>{label}</Text>
                   <Text style={styles.modeSize}>{i === 0 ? fitted : proposedSize ? proposed : 'Choose size'}</Text>
+                  {size && <Text style={styles.detail}>{geometryOf(size).overallDiameterIn.toFixed(1)}″ tall</Text>}
                   {!!detail && <Text style={styles.detail}>{detail}</Text>}
                 </Pressable>;
               })}
@@ -198,6 +213,9 @@ export default function WheelsTab({
             </View>
           </View>
 
+          {awaitingWheel && <Text style={styles.warning}>
+            {upload.missing ? 'Wheel photo unavailable on this device. Open Wheels to replace it or use the original.' : 'Loading wheel photo…'}
+          </Text>}
           {changes?.stance && !before && (
             <View style={styles.position}>
               <Text style={styles.detail}>Outer edge</Text>
@@ -209,7 +227,7 @@ export default function WheelsTab({
             <Text style={styles.warning}>Enter the fitted wheel under Wheels to see this build’s offset.</Text>}
           {fittedSize && photo && <SizeControls fitted={fittedSize} proposed={candidate} onChange={setProposed}
             onReset={() => { setWheelForm(n => n + 1); setOptions(undefined); setProposed(''); }}
-            wheels={<WheelControls key={wheelForm} photo={photo} options={options}
+            wheels={<WheelControls upload={upload} key={wheelForm} photo={photo} options={options}
               onPhoto={next => { onSetPhoto(selected.id, next); setBefore(false); }}
               onChange={next => { setOptions(optionLabel(next) ? next : undefined); setBefore(false); }} />} />}
           {photo && fittedSize && proposedSize && photo.fittedWheel &&
@@ -296,6 +314,7 @@ export default function WheelsTab({
               <View style={styles.action}>
                 <Button
                   title="💾 Save build"
+                  disabled={awaitingWheel || upload.busy}
                   variant="ghost"
                   onPress={() => {
                     onAddBuild(selected.id, proposed, buildOptions);
@@ -306,10 +325,11 @@ export default function WheelsTab({
               <View style={styles.action}>
                 <Button
                   title="📤 Share"
-                  disabled={before || !url}
+                  disabled={before || !url || awaitingWheel || upload.busy}
                   variant="ghost"
                   onPress={async () => {
-                    const result = await shareBuild(wheels.photo!, proposed, buildOptions);
+                    const result = await shareBuild(wheels.photo!, proposed,
+                      upload.face ? { ...buildOptions, face: upload.face } : buildOptions);
                     if (result === 'downloaded') flash('Image saved — check your downloads.');
                     else if (result === 'failed') flash("Couldn't share the image.");
                   }}
@@ -375,7 +395,15 @@ export default function WheelsTab({
                       <Button
                         title="Remove"
                         variant="ghost"
-                        onPress={() => onRemoveBuild(selected.id, b.id)}
+                        onPress={() => {
+                          const key = options?.upload?.uri;
+                          if (key && key !== photo?.upload?.uri &&
+                              !wheels.builds.some(item => item.id !== b.id && item.options?.upload?.uri === key)) {
+                            setOptions(undefined);
+                            setWheelForm(n => n + 1);
+                          }
+                          onRemoveBuild(selected.id, b.id);
+                        }}
                       />
                     </View>
                   </View>

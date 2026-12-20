@@ -1,4 +1,4 @@
-import type { VehiclePhoto, WheelCalibration, WheelDimensions, WheelOptions } from '../types';
+import type { VehiclePhoto, WheelCalibration, WheelDimensions, WheelOptions, WheelUpload } from '../types';
 import { stanceDelta } from './geometry';
 import type { TireSize } from './types';
 
@@ -12,10 +12,19 @@ export function validWheel(value: unknown): value is WheelDimensions {
 export const designs = { five: '5-spoke', split: 'Split 5', multi: 'Multi' };
 export const finishes = { silver: 'Silver', graphite: 'Graphite', bronze: 'Bronze' };
 
+export function validUpload(value: unknown): value is WheelUpload {
+  if (!value || typeof value !== 'object') return false;
+  const { uri, x, y, rx, ry, cleanup } = value as WheelUpload;
+  return typeof uri === 'string' && /^(idb:rim-\d+|file:\/\/[^?#]+\/wheel-photos\/rim-\d+\.png)$/.test(uri) &&
+    [x, y, rx, ry].every(n => Number.isFinite(n) && n >= 0 && n <= 1) && rx > 0 && ry > 0 &&
+    typeof cleanup === 'boolean';
+}
+
 export function validOptions(value: unknown): value is WheelOptions {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const { wheel, design, finish } = value as WheelOptions;
-  return (wheel === undefined || validWheel(wheel)) &&
+  if (!value || typeof value !== 'object' || Array.isArray(value) || 'face' in value) return false;
+  const { wheel, design, finish, upload } = value as WheelOptions;
+  return (upload === undefined || (design === undefined && validUpload(upload))) &&
+    (wheel === undefined || validWheel(wheel)) &&
     (design === undefined || typeof design === 'string' && Object.prototype.hasOwnProperty.call(designs, design)) &&
     (finish === undefined || typeof finish === 'string' && Object.prototype.hasOwnProperty.call(finishes, finish));
 }
@@ -25,7 +34,8 @@ export function wheelLabel(wheel: WheelDimensions) {
 }
 
 export function optionLabel(options?: WheelOptions) {
-  return [options?.wheel && wheelLabel(options.wheel), options?.design && designs[options.design],
+  return [options?.wheel && wheelLabel(options.wheel), options?.upload && 'Uploaded wheel',
+    options?.design && designs[options.design],
     options?.finish && finishes[options.finish]].filter(Boolean).join(' · ');
 }
 

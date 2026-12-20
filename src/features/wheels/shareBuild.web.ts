@@ -1,8 +1,9 @@
+import type { RenderOptions } from './preview';
 import { parseTireSize } from '../../core/fitment';
 import { compose, loadRaster } from './composite.web';
 import { resolvePhotoUri } from '../../core/photoStore';
 import { optionLabel } from '../../core/fitment/stance';
-import { VehiclePhoto, WheelOptions } from '../../core/types';
+import { VehiclePhoto } from '../../core/types';
 
 /**
  * Share the composite as an image — web implementation.
@@ -18,7 +19,7 @@ import { VehiclePhoto, WheelOptions } from '../../core/types';
 export async function shareBuild(
   photo: VehiclePhoto,
   proposedSize: string,
-  options?: WheelOptions,
+  options?: RenderOptions,
 ): Promise<'shared' | 'downloaded' | 'failed' | 'cancelled'> {
   try {
     const fitted = parseTireSize(photo.fittedTireSize);

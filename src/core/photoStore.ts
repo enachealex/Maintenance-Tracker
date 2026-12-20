@@ -39,6 +39,17 @@ export async function persistVehiclePhoto(vehicleId: string, sourceUri: string):
   return dest;
 }
 
+/** Small re-encoded PNG, preserving any transparency and stripping metadata. */
+export async function persistWheelSource(raster: import('./fitment/remap').Raster) {
+  const { encode } = require('fast-png') as typeof import('fast-png');
+  const { File, Directory, Paths } = require('expo-file-system') as typeof import('expo-file-system');
+  const dir = new Directory(Paths.document, SUBDIR);
+  await dir.create({ idempotent: true, intermediates: true });
+  const dest = new File(dir, 'rim-' + Date.now() + '.png');
+  await dest.write(encode(raster, { zlib: { level: 1 } }));
+  return dest.uri;
+}
+
 export async function resolvePhotoUri(uri: string): Promise<string | null> {
   if (uri.startsWith('idb:') || uri.startsWith('blob:')) return null;
   if (!uri.startsWith('file:')) return uri;

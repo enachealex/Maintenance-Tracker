@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Button } from '../../components/ui';
 import { designs, finishes, inferOutward, validWheel, wheelLabel } from '../../core/fitment/stance';
 import { placements } from '../../core/fitment/remap';
-import type { VehiclePhoto, WheelDimensions, WheelOptions } from '../../core/types';
+import type { VehiclePhoto, WheelDimensions, WheelOptions, WheelUpload } from '../../core/types';
 import { colors } from '../../theme';
+import type { useWheelUpload } from './useWheelUpload';
+import { usePhotoUri } from './usePhotoUri';
+import { locateWheel } from '../../core/fitment/wheelImport';
 import { Stepper } from './SizeControls';
 
 function WheelFields({ current, title, save, cancel }: {
@@ -60,12 +63,20 @@ function Choice({ label, selected, onPress, color }: {
   </Pressable>;
 }
 
-export default function WheelControls({ photo, options, onPhoto, onChange }: {
+export default function WheelControls({ photo, options, onPhoto, onChange, upload }: {
+  upload: ReturnType<typeof useWheelUpload>;
   photo: VehiclePhoto;
   options?: WheelOptions;
   onPhoto: (photo: VehiclePhoto) => void;
   onChange: (options: WheelOptions) => void;
 }) {
+  const [adjustCrop, setAdjustCrop] = useState(false);
+  const active = options?.upload;
+  const url = usePhotoUri(active?.uri);
+  const setCrop = (next: WheelUpload) => {
+    onChange({ ...options, upload: next });
+    if (photo.upload?.uri === next.uri) onPhoto({ ...photo, upload: next });
+  };
   const [styling, setStyling] = useState(false);
   const [editing, setEditing] = useState<'fitted' | 'proposed'>();
   const from = photo.fittedWheel;
@@ -83,6 +94,63 @@ export default function WheelControls({ photo, options, onPhoto, onChange }: {
   const shades = { silver: '#CDD4DC', graphite: '#666C77', bronze: '#BC8554' };
   return (
     <View style={{ gap: 10 }}>
+      <View style={s.card}>
+        <View style={s.row}>
+          <View style={s.flex}>
+            <Text style={s.title}>{active ? 'Your wheel' : 'Try a real wheel'}</Text>
+            <Text style={s.hint}>Use a front view of one rim on a plain or transparent background. Cutout runs on this device.</Text>
+          </View>
+          <Button size="compact" title={upload.busy ? 'Cutting out…' : photo.upload || active ? 'Replace wheel' : 'Upload wheel'}
+            disabled={upload.busy} onPress={upload.pick} />
+        </View>
+        {!!upload.error && <Text style={s.hint} accessibilityLiveRegion="polite">{upload.error}</Text>}
+        {(photo.upload || active) && <View style={s.wrap}>
+          {active && <Choice label="Use original" selected={false}
+            onPress={() => onChange({ wheel: options?.wheel })} />}
+          {photo.upload && active?.uri !== photo.upload.uri && <Choice label="Use upload" selected={false}
+            onPress={() => onChange({ wheel: options?.wheel, upload: photo.upload })} />}
+          {active && upload.image && <Choice label="Adjust cutout" selected={adjustCrop}
+            onPress={() => setAdjustCrop(!adjustCrop)} />}
+          {photo.upload && (!active || active.uri === photo.upload.uri) && <Choice label="Remove upload" selected={false}
+            onPress={() => {
+              if (active) onChange({ wheel: options?.wheel });
+              onPhoto({ ...photo, upload: undefined });
+              setAdjustCrop(false);
+            }} />}
+        </View>}
+        {adjustCrop && active && url && upload.image && <>
+          <Text style={s.hint}>Line up the gold ring with the outer metal lip.</Text>
+          <View style={{ alignSelf: 'center', width: '100%', maxWidth: 230, maxHeight: 220,
+            aspectRatio: upload.image.width / upload.image.height, overflow: 'hidden' }}>
+            <Image style={StyleSheet.absoluteFill} resizeMode="stretch" source={{ uri: url }} />
+            <View style={{ position: 'absolute', borderRadius: '50%', borderWidth: 2, borderColor: '#FFBC55',
+              left: `${100 * (active.x - active.rx)}%`, top: `${100 * (active.y - active.ry)}%`,
+              width: `${200 * active.rx}%`, height: `${200 * active.ry}%` }} />
+          </View>
+          <View style={s.row}>
+            {([['←', -1, 0], ['↑', 0, -1], ['↓', 0, 1], ['→', 1, 0]] as const).map(([label, dx, dy]) =>
+              <Choice key={label} label={label} selected={false} onPress={() => setCrop({ ...active,
+                x: Math.max(0, Math.min(1, active.x + dx * active.rx * 0.035)),
+                y: Math.max(0, Math.min(1, active.y + dy * active.ry * 0.035)) })} />)}
+          </View>
+          <View style={s.row}>
+            {(['rx', 'ry'] as const).map(axis => <Stepper key={axis} label={axis === 'rx' ? 'Crop width' : 'Crop height'}
+              color="#FFBC55" value={Math.round(active[axis] * 200) + '%'}
+              next={step => {
+                const value = active[axis] * (step > 0 ? 1.035 : 1 / 1.035);
+                return value < 0.02 || value > 0.7 ? null : { ...active, [axis]: value };
+              }} onChange={setCrop} />)}
+          </View>
+          <View style={s.wrap}>
+            <Choice label={active.cleanup ? 'Clear gaps ✓' : 'Clear gaps'} selected={active.cleanup}
+              onPress={() => setCrop({ ...active, cleanup: !active.cleanup })} />
+            <Choice label="Auto crop" selected={false} onPress={() => {
+              const crop = locateWheel(upload.image!);
+              if (crop) setCrop({ uri: active.uri, ...crop });
+            }} />
+          </View>
+        </>}
+      </View>
       <View style={s.row}>
         <Choice label="Width & offset" selected={!styling} onPress={() => setStyling(false)} />
         <Choice label="Design & finish" selected={styling} onPress={() => setStyling(true)} />
@@ -126,10 +194,11 @@ export default function WheelControls({ photo, options, onPhoto, onChange }: {
       {styling && <>
         <Text style={s.title}>Wheel design</Text>
         <View style={s.wrap}>
-          <Choice label="Photo" selected={!options?.design} onPress={() => onChange({ ...options, design: undefined })} />
+          <Choice label="Photo" selected={!options?.design && !active}
+            onPress={() => onChange({ ...options, design: undefined, upload: undefined })} />
           {(Object.keys(designs) as (keyof typeof designs)[]).map(design =>
             <Choice key={design} label={designs[design]} selected={options?.design === design}
-              onPress={() => onChange({ ...options, design })} />)}
+              onPress={() => onChange({ ...options, design, upload: undefined })} />)}
         </View>
         <Text style={s.title}>Finish</Text>
         <View style={s.wrap}>

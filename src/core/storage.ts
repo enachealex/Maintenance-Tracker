@@ -1,4 +1,4 @@
-import { validOptions, validWheel } from './fitment/stance';
+import { validOptions, validUpload, validWheel } from './fitment/stance';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppData, VehicleRecord } from './types';
 
@@ -88,10 +88,12 @@ function validWheels(w: unknown): boolean {
   const p = w.photo;
   if (p === undefined) return true;
   if (!isObject(p) || !text(p.uri) || typeof p.fittedTireSize !== 'string' || !date(p.createdAt)) return false;
+  if (p.upload !== undefined && !validUpload(p.upload)) return false;
   if (p.fittedWheel !== undefined && !validWheel(p.fittedWheel)) return false;
   if (p.outward !== undefined && p.outward !== -1 && p.outward !== 1) return false;
   const c = p.calibration;
-  return isObject(c) && placement(c) && (c.secondWheel === undefined || placement(c.secondWheel)) &&
+  return isObject(c) && (c.treadChecked === undefined || typeof c.treadChecked === 'boolean') &&
+    placement(c) && (c.secondWheel === undefined || placement(c.secondWheel)) &&
     [c.imageWidth, c.imageHeight].every(
       (v) => typeof v === 'number' && Number.isFinite(v) && v > 0,
     );

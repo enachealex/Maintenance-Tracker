@@ -1,5 +1,7 @@
-import { WheelPlacement } from '../../core/types';
-import { DetectedWheel, geometryOf, pixelsPerInch, TireSize } from '../../core/fitment';
+import { recoverTread } from '../../core/fitment/tireEdge';
+import type { Raster } from '../../core/fitment/remap';
+import { VehiclePhoto, WheelPlacement } from '../../core/types';
+import { DetectedWheel, geometryOf, parseTireSize, pixelsPerInch, TireSize } from '../../core/fitment';
 import { rimFraction } from '../../core/fitment/remap';
 
 export type Point = { x: number; y: number };
@@ -27,6 +29,28 @@ export function placement(g: Guide, size: TireSize): WheelPlacement {
     centerX: g.x, centerY: g.y, pixelsPerInch: pixelsPerInch(g.r * 2, geometryOf(size)),
     widthRatio: g.width, shear: g.shear, lipRatio: g.lip ?? rimFraction(size), hubRatio: g.hub,
   };
+}
+
+/** Recheck pre-update guides against the same pixels for Align, zoom,
+ * rendering and sharing. Leave the stored record alone until the user saves. */
+export function checkSavedTread(photo: VehiclePhoto, image?: Raster): VehiclePhoto {
+  const cal = photo.calibration;
+  if (!image || cal.treadChecked) return photo;
+  const fitted = parseTireSize(photo.fittedTireSize);
+  if (!fitted) return photo;
+  const scale = image.width / cal.imageWidth;
+  const check = (p: WheelPlacement) => {
+    if (!p.lipRatio) return p;
+    const r = p.pixelsPerInch * scale * geometryOf(fitted).overallDiameterIn / 2;
+    const edge = recoverTread(image, { x: p.centerX * scale, y: p.centerY * scale, r,
+      rimRadius: r * p.lipRatio, widthRatio: p.widthRatio ?? 1, shear: p.shear, score: 0 });
+    const ratio = edge.r / r;
+    if (ratio <= 1) return p;
+    return { ...p, pixelsPerInch: p.pixelsPerInch * ratio, lipRatio: p.lipRatio / ratio,
+      hubRatio: p.hubRatio && p.hubRatio / ratio };
+  };
+  return { ...photo, calibration: { ...cal, ...check(cal), treadChecked: true,
+    secondWheel: cal.secondWheel && check(cal.secondWheel) } };
 }
 
 export function radiusTo(g: Guide, p: Point) {

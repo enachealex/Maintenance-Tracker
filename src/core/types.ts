@@ -72,6 +72,8 @@ export interface WheelPlacement {
 }
 
 export interface WheelCalibration extends WheelPlacement {
+  /** A saved guide from the tread-aware editor, including any manual corrections. */
+  treadChecked?: boolean;
   secondWheel?: WheelPlacement;
   /** Dimensions the measurement was taken against, so it can be re-scaled. */
   imageWidth: number;
@@ -84,13 +86,25 @@ export interface WheelDimensions {
   offsetMm: number;
 }
 
+export interface WheelUpload {
+  uri: string;
+  /** Fractional coordinates of the product face in its own image. */
+  x: number;
+  y: number;
+  rx: number;
+  ry: number;
+  cleanup: boolean;
+}
+
 export interface WheelOptions {
+  upload?: WheelUpload;
   wheel?: WheelDimensions;
   design?: 'five' | 'split' | 'multi';
   finish?: 'silver' | 'graphite' | 'bronze';
 }
 
 export interface VehiclePhoto {
+  upload?: WheelUpload;
   fittedWheel?: WheelDimensions;
   /** Direction of the visible axle pointing outward in this particular photo. */
   outward?: -1 | 1;

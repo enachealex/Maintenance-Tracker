@@ -1,12 +1,16 @@
 import { geometryOf, parseTireSize } from '../../core/fitment';
 import { placements, Raster, remapWheel, wheelBounds, wheelMapping } from '../../core/fitment/remap';
+import { checkSavedTread } from './calibration';
 import { projection } from '../../core/fitment/stance';
 import type { VehiclePhoto, WheelOptions } from '../../core/types';
+
+/** Decoded pixels live only in the preview and export, never in a build. */
+export type RenderOptions = WheelOptions & { face?: Raster };
 
 export interface PreviewProps {
   photo: VehiclePhoto;
   proposedSize: string | null;
-  options?: WheelOptions;
+  options?: RenderOptions;
   width: number;
   uri: string;
   focus?: number;
@@ -33,15 +37,17 @@ export function previewFrame(photo: VehiclePhoto, width: number, focus?: number)
 }
 
 /** Both platforms and both export paths sample the same untouched source. */
-export function composeRaster(original: Raster, photo: VehiclePhoto, size: string, options?: WheelOptions) {
+export function composeRaster(original: Raster, photo: VehiclePhoto, size: string, options?: RenderOptions) {
   const fitted = parseTireSize(photo.fittedTireSize);
   const proposed = parseTireSize(size);
   if (!fitted || !proposed) throw new Error('Incomplete tire size');
   const data = original.data.slice();
   const scale = original.width / photo.calibration.imageWidth;
-  const bounds = placements(photo.calibration).map(point => {
-    const m = wheelMapping(point, fitted, proposed, scale, projection(photo, options));
-    remapWheel(original, data, m);
+  const checked = checkSavedTread(photo, original);
+  const setup = projection(checked, options);
+  const bounds = placements(checked.calibration).map(point => {
+    const m = wheelMapping(point, fitted, proposed, scale, setup);
+    remapWheel(original, data, m, options?.face);
     return wheelBounds(original, m);
   });
   return { width: original.width, height: original.height, data, bounds };

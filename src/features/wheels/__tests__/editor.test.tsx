@@ -3,19 +3,23 @@ import { createRoot, Root } from 'test-renderer';
 import { shareBuild } from '../shareBuild';
 import WheelsTab from '../WheelsTab';
 import { newVehicleRecord } from '../../../core/storage';
-import { resolvePhotoUri } from '../../../core/photoStore';
+import { launchImageLibraryAsync } from 'expo-image-picker';
+import { loadPreviewRaster } from '../pixels';
+import { persistWheelSource, resolvePhotoUri } from '../../../core/photoStore';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({}));
 jest.mock('../../../components/ui', () => ({
   Screen: 'Screen', Button: 'Button', Card: 'Card', Field: 'Field',
 }));
-jest.mock('../../../core/photoStore', () => ({ resolvePhotoUri: jest.fn() }));
+jest.mock('../../../core/photoStore', () => ({ resolvePhotoUri: jest.fn(), persistWheelSource: jest.fn() }));
+jest.mock('expo-image-picker', () => ({ launchImageLibraryAsync: jest.fn() }));
+jest.mock('../pixels', () => ({ loadPreviewRaster: jest.fn() }));
 jest.mock('../SizePickers', () => 'SizePickers');
 jest.mock('../shareBuild', () => ({ shareBuild: jest.fn() }));
 jest.mock('../WheelPreview', () => 'WheelPreview');
 jest.mock('../CalibrateScreen', () => 'CalibrateScreen');
 jest.mock('react-native', () => ({
-  Platform: { OS: 'web' }, View: 'View', Modal: () => null, ScrollView: 'ScrollView',
+  Platform: { OS: 'web' }, View: 'View', Image: 'Image', Modal: () => null, ScrollView: 'ScrollView',
   TextInput: 'TextInput', Text: 'Text', Pressable: 'Pressable', StyleSheet: { create: (styles: unknown) => styles },
   useWindowDimensions: () => ({ width: 390, height: 844 }),
 }));
@@ -125,6 +129,68 @@ it('saves the fitted dimensions separately and restores the same wheel-only prop
   expect(fields('WheelPreview')[0].props.options).toEqual(options);
   await act(async () => { await button('📤 Share').onPress(); });
   expect(shareBuild).toHaveBeenCalledWith(saved, photo.fittedTireSize, options);
+});
+
+it('imports a wheel, switches sizes and saves only a crop and a local key', async () => {
+  jest.mocked(resolvePhotoUri).mockResolvedValue('blob:test');
+  jest.mocked(persistWheelSource).mockResolvedValue('idb:rim-123');
+  jest.mocked(launchImageLibraryAsync).mockResolvedValueOnce({ canceled: true, assets: null })
+    .mockResolvedValue({ canceled: false, assets: [{ uri: 'blob:picked', width: 64, height: 64 }] });
+  const data = new Uint8ClampedArray(64 * 64 * 4);
+  for (let j = 0; j < 64 * 64; j++) {
+    if (Math.hypot(j % 64 - 32, Math.floor(j / 64) - 32) <= 24) data.set([222, 89, 20, 255], j * 4);
+  }
+  jest.mocked(loadPreviewRaster).mockResolvedValue({ width: 64, height: 64, data });
+  const press = (label: string) => act(async () => {
+    fields('Pressable').find(n => n.props.accessibilityLabel === label ||
+      n.children.some(child => typeof child !== 'string' && child.children.includes(label)))!.props.onPress();
+  });
+  await act(async () => { root.render(<WheelsTab {...props} />); });
+  await press('Wheels');
+  await act(async () => { await button('Upload wheel').onPress(); });
+  expect(props.onSetPhoto).not.toHaveBeenCalled();
+  await act(async () => { await button('Upload wheel').onPress(); });
+  const saved = props.onSetPhoto.mock.calls[0][1];
+  expect(saved.upload.uri).toEqual('idb:rim-123');
+  expect(persistWheelSource).toHaveBeenCalledTimes(1);
+  const selected = { ...car, wheels: { ...car.wheels!, photo: saved } };
+  await act(async () => { root.render(<WheelsTab {...props} selected={selected} />); });
+  await press('Adjust cutout');
+  await press('Increase crop width');
+  await press('Adjust');
+  await press('Increase tire height');
+  const preview = fields('WheelPreview')[0].props;
+  expect(preview.proposedSize).toEqual('225/50R17');
+  expect(preview.options.face.data.length).toBeGreaterThan(0);
+  await act(async () => { button('💾 Save build').onPress(); });
+  const options = props.onAddBuild.mock.calls[0][2];
+  expect(options).not.toHaveProperty('face');
+  expect(options.upload.rx).toBeGreaterThan(saved.upload.rx);
+  await act(async () => { await button('📤 Share').onPress(); });
+  expect(shareBuild).toHaveBeenCalledWith(saved, '225/50R17', preview.options);
+  await press('Wheels');
+  await press('Design & finish');
+  await press('Multi');
+  expect(fields('WheelPreview')[0].props.options.upload).toBeUndefined();
+  await press('Use upload');
+  expect(fields('WheelPreview')[0].props.options.design).toBeUndefined();
+  await press('Remove upload');
+  expect(props.onSetPhoto.mock.calls.at(-1)![1].upload).toBeUndefined();
+});
+
+it.each([true, false])('restores an uploaded build when the wheel is available (%s)', async available => {
+  const upload = { uri: 'idb:rim-321', x: 0.5, y: 0.5, rx: 0.5, ry: 0.5, cleanup: true };
+  const build = { id: 'test', name: 'Winter', tireSize: '245/45R17', options: { upload }, createdAt: photo.createdAt };
+  const selected = { ...car, wheels: { ...car.wheels!, builds: [build] } };
+  jest.mocked(resolvePhotoUri).mockImplementation(async key => !available && key === upload.uri ? null : 'blob:test');
+  jest.mocked(loadPreviewRaster).mockResolvedValue({ width: 48, height: 48, data: new Uint8ClampedArray(48 * 48 * 4) });
+  await act(async () => { root.render(<WheelsTab {...props} selected={selected} />); });
+  await act(async () => {
+    fields('Pressable').find(n => n.props.accessibilityLabel === 'Preview saved build Winter Uploaded wheel')!.props.onPress();
+  });
+  expect(button('📤 Share').disabled).toBe(!available);
+  expect(!!fields('WheelPreview')[0].props.options.face).toBe(available);
+  expect(fields('WheelPreview')[0].props.proposedSize).toBe(available ? build.tireSize : null);
 });
 
 it('offers reattachment instead of waiting forever for a missing local photo', async () => {

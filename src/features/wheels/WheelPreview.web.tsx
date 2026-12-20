@@ -1,12 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { checkSavedTread } from './calibration';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { previewFrame, PreviewProps } from './preview';
 import { colors } from '../../theme';
 import { compose, loadRaster } from './composite.web';
 
-export default function WheelPreview({ photo, proposedSize, options, width, uri, focus, onError }: PreviewProps) {
+export default function WheelPreview({ photo: saved, proposedSize, options, width, uri, focus, onError }: PreviewProps) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [image, setImage] = useState<ImageData>();
+  const photo = useMemo(() => checkSavedTread(saved, image), [saved, image]);
   useEffect(() => {
     let active = true;
     loadRaster(uri).then((raster) => {

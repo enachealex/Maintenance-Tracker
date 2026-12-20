@@ -7,9 +7,9 @@ import { detectWheels, parseTireSize } from '../../core/fitment';
 import { placements, rimFraction } from '../../core/fitment/remap';
 import { VehiclePhoto } from '../../core/types';
 import TireSizeInput from './TireSizeInput';
-import { readImagePixels } from './pixels';
+import { loadPreviewRaster, readImagePixels } from './pixels';
 import { isUsableSize } from './logic';
-import { adjustGuide, calibrationCrop, detectedGuide, dragPatch, Guide, GuideDrag, placement, Point, separated, startDrag, toGuide } from './calibration';
+import { adjustGuide, calibrationCrop, checkSavedTread, detectedGuide, dragPatch, Guide, GuideDrag, placement, Point, separated, startDrag, toGuide } from './calibration';
 
 interface PickedPhoto {
   uri: string;
@@ -43,6 +43,24 @@ export default function CalibrateScreen({ initialFittedSize, existing, onDone, o
   const generation = useRef(0);
   const drag = useRef<GuideDrag | null>(null);
   useEffect(() => () => { generation.current++; }, []);
+
+  useEffect(() => {
+    if (!original || !existing || original.calibration.treadChecked) return;
+    const fitted = parseTireSize(original.fittedTireSize);
+    if (!fitted) return;
+    const version = generation.current;
+    setDetecting(true);
+    loadPreviewRaster(existing.url).then(image => {
+      if (version !== generation.current) return;
+      const next = checkSavedTread(original, image);
+      const guides = placements(next.calibration).map(p => toGuide(p, fitted));
+      if (separated(guides)) setGuides(guides);
+    }).catch(() => {
+      // Keep the original editable guides if the local copy cannot be decoded.
+    }).finally(() => {
+      if (version === generation.current) setDetecting(false);
+    });
+  }, [original, existing?.url]);
 
   const size = parseTireSize(fittedSize);
   const guide = guides[active];
@@ -149,7 +167,7 @@ export default function CalibrateScreen({ initialFittedSize, existing, onDone, o
         uri: existing && photo.uri === existing.url ? existing.photo.uri : photo.uri,
         fittedTireSize: fittedSize.trim(), createdAt: new Date().toISOString(),
         calibration: {
-          ...placement(guides[0], size), imageWidth: photo.width, imageHeight: photo.height,
+          ...placement(guides[0], size), treadChecked: true, imageWidth: photo.width, imageHeight: photo.height,
           ...(guides[1] && { secondWheel: placement(guides[1], size) }),
         },
       });

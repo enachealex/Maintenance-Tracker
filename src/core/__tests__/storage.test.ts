@@ -34,6 +34,20 @@ describe('parseBackup', () => {
     expect(parsed.vehicles[0].currentMileage).toBe(30_000);
   });
 
+  it('round-trips local wheel crops and rejects decoded pixels or remote image references', () => {
+    const upload = { uri: 'idb:rim-123', x: 0.48, y: 0.5, rx: 0.35, ry: 0.43, cleanup: false };
+    const createdAt = new Date().toISOString();
+    const photo = { uri: 'idb:car', upload, createdAt, fittedTireSize: '285/75R18',
+      calibration: { centerX: 100, centerY: 100, pixelsPerInch: 5, imageWidth: 350, imageHeight: 200, treadChecked: true } };
+    const build = { id: 'one', name: 'Trail', tireSize: '315/70R18', options: { upload }, createdAt };
+    const wheels = { photo, builds: [build] };
+    const backup = (options: object) => JSON.stringify({ vehicles: [newVehicleRecord({ vehicle,
+      wheels: { photo, builds: [{ ...build, options }] } })] });
+    expect(parseBackup(backup({ upload }))?.vehicles[0].wheels).toEqual(wheels);
+    expect(parseBackup(backup({ upload, face: { data: [0, 1, 2, 255] } }))).toBeNull();
+    expect(parseBackup(backup({ upload: { ...upload, uri: 'https://example.org/a.png' } }))).toBeNull();
+  });
+
   it('fills new defaults into vehicles saved before those fields existed', () => {
     const old = { id: 'v1', vehicle, currentMileage: 10_000, tasks: {} };
     const parsed = parseBackup(JSON.stringify({ vehicles: [old], reminderHour: 9 }))!;
